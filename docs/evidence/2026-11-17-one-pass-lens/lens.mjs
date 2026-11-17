@@ -33,7 +33,14 @@ let proc, evalIn, navigate, close, shot;
 const pending = new Map();
 let id = 0, ws;
 const cmd = (method, params) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
-const listen = () => { ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } }; };
+/** what the page logged as an error or warning, and what it threw (Chrome only), for api.logs() */
+const logs = [];
+const listen = () => { ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    else if (m.method === 'Runtime.exceptionThrown') logs.push('threw: ' + String(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).slice(0, 600));
+    else if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'warning')) logs.push(m.params.type + ': ' + m.params.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 600));
+}; };
 if (which.startsWith('firefox')) {
     fs.writeFileSync(path.join(prof, 'user.js'), 'user_pref("privacy.reduceTimerPrecision", false);\n');
     const port = 19339;
@@ -69,6 +76,7 @@ if (which.startsWith('firefox')) {
     await new Promise((res) => { ws.onopen = res; });
     listen();
     await cmd('Page.enable', {});
+    await cmd('Runtime.enable', {});
     navigate = async (url) => { await cmd('Page.navigate', { url }); await sleep(1500); };
     evalIn = async (expr) => {
         const r = await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
@@ -82,6 +90,7 @@ if (which.startsWith('firefox')) {
 const READY = `for (let i = 0; i < 300 && !(window.__fly && !__fly.engine.includes('starting')); i++) await new Promise((r) => setTimeout(r, 100));`;
 const api = {
     sleep, shot,
+    logs: () => logs.splice(0),
     evalIn,
     /** run code in the engine (`fly` in scope), cloned result back */
     ask: (code) => evalIn(`(async () => JSON.stringify(await __fly.ask(${JSON.stringify(code)})))()`),
