@@ -581,3 +581,20 @@ typecheck clean.
 - What is left of a frame's 137 buffer writes is traffic and trains, about 60 kinds of instanced part each sending its
   places once or twice a frame (554 KB); fewer traffic meshes or sending only what moved would be the next cut.
 - The WebGL 2 backend (Firefox on Linux) still draws a pass per face.
+
+**Then: traffic the camera cannot see is left out** (contributor, 2026-11-17: "can we do any other performance
+improvements?"). Measured first where a frame goes with the lens cheap (evidence §5): traffic was 1.96 of 3.23 ms in
+Chrome: every mover's parts placed each frame (0.74 ms), all their instance buffers sent, ~47 kinds of part drawn in the
+lens pass and the shadow pass, wherever the movers were. **Built:** `render/view-cone.ts` (`outOfView`: a ball round a
+mover against the camera's view as a cone, the lens's reach or a flat picture's corner, and its far plane);
+`TrafficView.update(tick, eye, look)` leaves out movers whose 25 m ball (the longest vehicle and its shadow) is outside,
+as low spec already left out far ones: they are not placed, the buffers are sent only up to the instances in use
+(`addUpdateRange`), and a kind of part with none left is not drawn at all. Distance gone is still kept for every mover,
+so wheels and legs are right when it comes into view. `?alltraffic` draws everything, to compare. Rendering only.
+**Evidence:** Chrome, the frame function 3.23 -> 2.05 ms; Firefox 160, `renderer.render()` 2.55 -> 1.32 ms, buffer
+writes 135 -> 81, draws 276 -> 130 (the scripted flight, low over the park; from high up everything is in view and
+nothing is saved). Same picture: 2-70 of 817 776 pixels differ at five pinned views with traffic standing, the noise of
+two grabs of one view. `?selftest` matches; 663 tests (new: `view-cone.test.ts`).
+With both, Firefox's `renderer.render()` went 5.8 -> 1.3 ms a frame on this PC in the scripted flight.
+**Left open:** the sim's own traffic rules (0.2-0.3 ms) run for every mover, as they must (replays); trains, planes and
+the crane are not cut; a mover's shadow longer than the 25 m ball allows (a very low sun) would pop: the sun is fixed.

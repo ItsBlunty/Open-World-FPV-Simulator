@@ -145,6 +145,11 @@ export class FisheyeView {
         }
     }
 
+    /** how far from the lens's axis its picture reaches (its corner), rad; 0 without a lens */
+    get reachRad(): number {
+        return this.layout ? this.layout.lut[LUT_N - 1] : 0;
+    }
+
     /** true when a lens is set: the FPV view goes through render() */
     get active(): boolean {
         return this.lens !== null;

@@ -92,10 +92,9 @@ try {
     for (const c of cases) {
         if (only && !c.name.includes(only)) continue;
         await navigate(base + c.url);
-        if (c.settings) {
-            await evalIn(`(() => { localStorage.setItem('owfpv.settings', JSON.stringify(${JSON.stringify({ version: 1, ...c.settings })})); return '1'; })()`);
-            await navigate(base + c.url);
-        }
+        // every case starts from its own settings (or the defaults): the profile keeps them from one case to the next
+        const had = await evalIn(`(() => { const had = localStorage.getItem('owfpv.settings') !== null; ${c.settings ? `localStorage.setItem('owfpv.settings', JSON.stringify(${JSON.stringify({ version: 1, ...c.settings })}));` : `localStorage.removeItem('owfpv.settings');`} return JSON.stringify(had); })()`);
+        if (c.settings || had) await navigate(base + c.url);
         let out;
         try { out = await c.run(api); } catch (e) { out = { error: String(e) }; }
         console.log(JSON.stringify({ browser: which, case: c.name, ...out }));

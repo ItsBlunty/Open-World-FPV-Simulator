@@ -23,6 +23,8 @@ import { CloudsView, IN_CLOUD_COLOUR, cloudFog } from '../render/clouds';
 import { CraneView } from '../render/crane';
 import { FreeCam } from '../render/freecam';
 import { FisheyeView, LOW_SPEC_OVERSAMPLE, NO_GPU_OVERSAMPLE } from '../render/fisheye';
+import { flatHalfRad } from '../render/view-cone';
+import type { ViewCone } from '../render/view-cone';
 import { SeeThrough, blocked } from '../render/see-through';
 import { lensById } from '../render/lenses';
 import { shadowReach } from '../render/shadow-follow';
@@ -708,6 +710,24 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
         post(audioMsg);
     }
 
+    /**
+     * What the camera sees this frame, as a cone (render/view-cone.ts): the lens's reach when the picture goes through
+     * it, else the flat picture's corner. Traffic outside it is left out (?alltraffic draws it all, to compare).
+     */
+    const cone: ViewCone = { dx: 0, dy: 0, dz: -1, halfRad: Math.PI, far: 0 };
+    const coneDir = new THREE.Vector3();
+    function viewCone(): ViewCone {
+        const cam = view.camera;
+        cam.getWorldDirection(coneDir);
+        cone.dx = coneDir.x;
+        cone.dy = coneDir.y;
+        cone.dz = coneDir.z;
+        const lens = (view.mode === 'fpv' || freeCam.active) && fisheye.active;
+        cone.halfRad = lens ? fisheye.reachRad : flatHalfRad(cam.fov, cam.aspect);
+        cone.far = cam.far;
+        return cone;
+    }
+
     function frame(): void {
         const now = performance.now();
         const dt = (now - prevT) / 1000;
@@ -794,7 +814,7 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
             h.trial = session.trials.status();
             post(hudMsg);
         }
-        trafficView.update(session.sim.tick, view.camera.position);
+        trafficView.update(session.sim.tick, view.camera.position, params.has('alltraffic') ? undefined : viewCone());
         drawTrains(session.sim.tick);
         airView.update(session.sim.tick);
         lightsView?.update(view.camera.position, session.sim.tick / 1000);

@@ -59,3 +59,36 @@ build, `?demo` against `?demo&facepasses`; pixels that differ by more than 8 of 
 level (once per pass), and about 60 kinds are traffic, trains and their parts, each sending its instances' places once
 or twice a frame (legs 46 KB, wheels 37 KB, pupils 33 KB, beans 23 KB, brakes 20 KB, riders 19 KB). Cutting further means
 fewer traffic meshes or sending only what moved; not started.
+
+## 5. Where a frame goes, and traffic out of view left out (`plan-parts.mjs`, `plan-traffic.mjs`, `plan-cull.mjs`)
+The engine's frame function in headless Chrome, ms a frame, each part's own time (build `cull` = one pass + the cut):
+| | all traffic drawn (`?alltraffic`) | traffic out of view left out | no traffic at all |
+|---|---|---|---|
+| the whole frame function | **3.23** | **2.05** | 1.27 |
+| draw: lens faces | 1.07 | 0.58 | 0.31 |
+| sim (physics, traffic rules) | 0.76 | 0.73 | 0.51 |
+| traffic view (placing every part) | 0.74 | 0.24 | 0 |
+| draw: sun shadow map | 0.24 | 0.11 | 0.08 |
+| draw: lens pass | 0.18 | 0.16 | 0.16 |
+So with the lens cheap, traffic was 1.96 of a frame's 3.23 ms; the cut leaves 0.78 of it in the scripted flight (low over
+the park). Firefox 160 in a window, CPU in `renderer.render()` a frame and WebGPU calls:
+| | render() | writeBuffer | setBindGroup | draws |
+|---|---|---|---|---|
+| all traffic drawn | 2.55 ms | 135 | 386 | 276 |
+| traffic out of view left out | **1.32 ms** | 81 | 191 | 130 |
+| no traffic at all | 0.91 ms | 52 | 95 | 64 |
+(The same Firefox window pacing as in section 1: frame rates not comparable.)
+
+Same picture: one page, the sim frozen with traffic standing where it was, the camera pinned, each view grabbed with the
+cut and with the view cone withheld; pixels differing by more than 8 of 255, of 817 776, and what was drawn:
+| View | kinds of part drawn, with the cut / all | instances | pixels that differ |
+|---|---|---|---|
+| street level | 45 / 47 | 6798 / 9952 | 2 |
+| over a crossing | 43 / 47 | 6229 / 9952 | 7 |
+| city, from 26 m | 47 / 47 | 8221 / 9952 | 70 |
+| from 420 m up (everything in view) | 47 / 47 | 9952 / 9952 | 23 |
+| low, looking along the street | 43 / 47 | 6987 / 9952 | 37 |
+The view from 420 m draws exactly the same set and still differs in 23 pixels, so tens of pixels are what two grabs of
+one view differ by (golden props turn, gates pulse). How much the cut saves depends on the view: nothing from high up,
+about a third of the instances at street level, more in the scripted flight.
+`?selftest` and the other ways of drawing checked again on this build (`BUILD=cull`, `plan-sanity.mjs`): as section 3.
