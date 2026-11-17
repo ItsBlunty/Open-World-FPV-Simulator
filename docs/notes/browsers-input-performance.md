@@ -614,3 +614,7 @@ the two clock reads. Our own layout and numbers, not a copy of another sim's.
 **Left open:** Firefox rounds page clocks to 1 ms, so there the lows and the work figure move in 1 ms steps; "latency"
 here is frame time, not stick-to-screen time (that needs the browser's Event Timing, noted under §2w's ideas); the graph
 is not shown in the replay viewer.
+**The meter polished** (contributor, 2026-11-17: "can you make the meter look more polished"): labels over their
+numbers, the rate now large at the right over the frame time, and the graph now the frame rate of each frame as a filled
+shape (the average at three quarters of the height, a round number at the top, dips in amber and red, the engine's own
+work in its corner). `perf-graph.png` is the new look.

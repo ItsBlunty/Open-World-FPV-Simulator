@@ -233,13 +233,21 @@ textarea { font: inherit; color: var(--text); background: #0f1217; border: 1px s
 .ed-list li strong { display: inline-block; min-width: 1.6em; }
 .ed-sel { border-left: 3px solid #ffe066; padding-left: 8px; margin: 6px 0; }
 
-/* the frame graph (ui/perf-overlay.ts): under the HUD's top right lines */
-#hud .perf { position: absolute; right: 18px; top: 104px; padding: 6px 8px 8px; background: rgba(10, 14, 20, 0.62); border-radius: 6px; text-shadow: none; }
-#hud .perf .cells { display: flex; gap: 12px; align-items: flex-end; justify-content: flex-end; margin-bottom: 5px; }
-#hud .perf .cell { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; line-height: 1.25; }
-#hud .perf .k { color: #c9d1dc; font-size: 11px; }
-#hud .perf b { font-weight: 400; color: #3fd0b6; font-variant-numeric: tabular-nums; }
-#hud .perf .big b { font-size: 22px; font-weight: 700; line-height: 1; }
+/* the frame meter (ui/perf-overlay.ts): under the HUD's top right lines */
+#hud .perf { position: absolute; right: 18px; top: 104px; width: 272px; padding: 10px 12px 12px; background: rgba(8, 12, 18, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; text-shadow: none; font-family: system-ui, 'Segoe UI', sans-serif; color: #e9eef4; font-variant-numeric: tabular-nums; }
+#hud .perf .grid { display: grid; grid-template-columns: 44px 40px 40px 1fr; column-gap: 8px; align-items: baseline; justify-items: end; }
+#hud .perf .k { font-size: 15px; line-height: 1.1; color: #f2f5f8; }
+#hud .perf b { font-size: 16px; font-weight: 500; line-height: 1.3; color: #35d0ba; }
 #hud .perf b.warn { color: #ffc23d; }
 #hud .perf b.bad { color: #ff6b5e; }
+#hud .perf .big { display: flex; align-items: baseline; gap: 5px; }
+#hud .perf .big .now { font-size: 25px; font-weight: 700; line-height: 1; }
+#hud .perf .big2 { display: flex; align-items: baseline; gap: 5px; }
+#hud .perf .unit { font-size: 15px; color: #f2f5f8; }
+#hud .perf .big .unit { font-size: 19px; }
+#hud .perf .graph { position: relative; margin-top: 8px; height: 58px; border-left: 1px solid rgba(255, 255, 255, 0.18); }
 #hud .perf canvas { display: block; }
+#hud .perf .axis, #hud .perf .scale, #hud .perf .work { position: absolute; left: 4px; font-size: 11px; line-height: 1; color: rgba(255, 255, 255, 0.8); text-shadow: 0 1px 2px #000; }
+#hud .perf .axis { bottom: 4px; }
+#hud .perf .scale { top: 2px; }
+#hud .perf .work { left: auto; right: 4px; bottom: 4px; }

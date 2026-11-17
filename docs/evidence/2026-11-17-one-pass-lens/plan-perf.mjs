@@ -1,7 +1,7 @@
 // The frame graph: off by default, F2 shows it, it fills with numbers, the setting is kept, F2 hides it.
 const B = process.env.BUILD ?? 'perf';
 const page = `const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const click = async (t) => { const b = [...document.querySelectorAll('button')].filter((x) => x.offsetParent !== null && x.textContent.trim().startsWith(t)).pop(); if (b) b.click(); await sleep(400); };
-  const perf = () => { const e = document.querySelector('#hud .perf'); return { shown: !!e && !e.hidden, cells: e ? [...e.querySelectorAll('.cell')].map((c) => c.textContent) : [] }; };
+  const perf = () => { const e = document.querySelector('#hud .perf'); return { shown: !!e && !e.hidden, cells: e ? [...e.querySelectorAll('.grid b, .work, .scale')].map((c) => c.textContent) : [] }; };
   const key = () => dispatchEvent(new KeyboardEvent('keydown', { code: 'F2', key: 'F2', cancelable: true }));`;
 export const cases = [{ name: 'frame graph', url: `/${B}/?demo`, run: async (api) => {
     await api.ready(); await api.sleep(1200);
