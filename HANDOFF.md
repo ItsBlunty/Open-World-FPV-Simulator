@@ -93,7 +93,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
   Motor idle (owner): zero-throttle rolls do rev the motors (mixer right); the sound's flat idle floor hid it, now a
   rising whirr; Betaflight's dynamic idle built (sim-core `dynIdle`, off by default, game picks 3400 rpm), Settings >
   World and physics > Motor idle. [physics §2f]
-- **Tests:** `pnpm test`: 74 files, 663 tests pass (2026-11-17) in 36 s (was 114 s; trimmed 2026-10-20; `FlightSession` `startTick` lets tests skip waiting for trains). [traffic §1y] `pnpm typecheck` clean (run it without `-s`: pnpm's silent flag hides tsc errors).
+- **Tests:** `pnpm test`: 75 files, 668 tests pass (2026-11-17) in 36 s (was 114 s; trimmed 2026-10-20; `FlightSession` `startTick` lets tests skip waiting for trains). [traffic §1y] `pnpm typecheck` clean (run it without `-s`: pnpm's silent flag hides tsc errors).
 - **Pinned hashes** (re-pin them on purpose when a change is meant to alter them):
   - flight self-test `1eb33767…`; classic physics `c1c4280b…` (`apps/fly/src/selftest.ts`, both new in 0.7.0)
   - traffic self-test `d157f30a…` (traffic v11: semis' acceleration and turns; the trains v3)
@@ -108,7 +108,8 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
   The exact lens in one pass (contributor, 2026-11-17, branch `firefox-one-pass-lens`, not shown to the owner): three r187, and on
   WebGPU the lens's faces drawn into one target by one ArrayCamera; the same picture. Firefox CPU a frame 5.8 -> 2.9 ms
   (no lens 2.4), Chrome 3.8 -> 1.6, on the contributor's PC; `?facepasses` draws it as before. Traffic the camera cannot see is
-  left out (not placed, sent or drawn; `?alltraffic` to compare): Firefox 2.6 -> 1.3 ms in the scripted flight. [browsers-input-performance §2y]
+  left out (not placed, sent or drawn; `?alltraffic` to compare): Firefox 2.6 -> 1.3 ms in the scripted flight. A frame graph on F2
+  (or Settings > Graphics): frame rate, average, 1 % and 0.1 % lows, frame time, a bar per frame. [browsers-input-performance §2y]
 - **Accepted by the owner:** contacts, turtle mode, traffic, the free-fly camera, map v4, fisheye lenses, the menu,
   the replay viewer; on 2026-10-24: the city pass, golden props (count and 1 m reach),
   grader v1, low spec modes, chase see-through, railway, flight files, forest and yard, graphics layout, title card and

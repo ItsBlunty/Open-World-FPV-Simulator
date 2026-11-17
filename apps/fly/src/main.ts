@@ -29,6 +29,7 @@ import { HidSource } from './devices/hid';
 import { GamepadSource, gamepadKey, padClock } from './devices/gamepad';
 import { findSavedGamepad, findSavedHid } from './devices/reconnect';
 import { Hud } from './ui/hud';
+import { PerfOverlay } from './ui/perf-overlay';
 import { RadioSetup } from './ui/radio-setup';
 import { SettingsUi, closeButton } from './ui/settings-ui';
 import type { SettingsTab } from './ui/settings-ui';
@@ -312,6 +313,7 @@ function onEngine(e: MessageEvent<EngineMsg>): void {
         sound.frame(m.a);
     } else if (m.type === 'hud') {
         hudSnap = m.hud;
+        perf.take(m.hud.frameMs, m.hud.workMs, m.hud.frameN);
         drawHud();
     } else if (m.type === 'error') {
         if (worker && !engineReady) return fallBack(m.message);
@@ -441,6 +443,10 @@ async function reconnect(): Promise<void> {
 // ---------------------------------------------------------------- screens
 
 const hud = new Hud();
+/** the frame graph (ui/perf-overlay.ts): F2, or Settings > Graphics */
+const perf = new PerfOverlay();
+hud.el.append(perf.el);
+perf.show(settings.perfGraph);
 const setup = new RadioSetup();
 const settingsUi = new SettingsUi();
 const collectionUi = new CollectionUi();
@@ -497,6 +503,7 @@ function openSettings(): void {
         onFlight: () => send({ type: 'settings', what: 'flight', settings: engineSettings() }),
         onTraffic: () => send({ type: 'settings', what: 'traffic', settings: engineSettings() }),
         onGraphics: () => send({ type: 'settings', what: 'graphics', settings: engineSettings() }),
+        onPerfGraph: () => perf.show(settings.perfGraph),
         onSound: () => sound.setLevels(soundLevels()),
         shadowsPending: () => settings.shadows !== shadowsOn && !params.has('noshadows') && !lowSpecOn,
         graphicsNow,
@@ -1014,7 +1021,7 @@ const keyList = (rows: [string, string][], cls = 'keys'): HTMLElement =>
 function controlsSection(): Child[] {
     const keys = keyList;
     const rows: [string, string][] = profile || demo
-        ? [['Esc', 'menu'], ['R', 'back to the start point'], ['C', 'FPV / chase camera'], ['M', 'sound on / off']]
+        ? [['Esc', 'menu'], ['R', 'back to the start point'], ['C', 'FPV / chase camera'], ['M', 'sound on / off'], ['F2', 'frame graph on / off']]
         : [['Click', 'steer with the mouse'], ['W A S D', 'move'], ['Space or E', 'up'], ['Q', 'down'], ['Shift', 'faster'], ['R', 'back to the quad'], ['Esc', 'menu']];
     if (profile && !profile.arm) rows.push(['Space', 'arm / disarm (your radio has no arm switch set up)']);
     if (profile && !profile.turtle) rows.push(['T', 'turtle mode (your radio has no turtle switch set up)']);
@@ -1178,6 +1185,13 @@ addEventListener('keydown', (e) => {
     }
     else if (e.code === 'KeyR' && (lookAround() || editorCamera())) send({ type: 'freecam', keys: [...held], dx: 0, dy: 0, enter: true });
     else if (e.code === 'KeyR') send({ type: 'reset' });
+    else if (e.code === 'F2') {
+        e.preventDefault();
+        settings.perfGraph = !settings.perfGraph;
+        saveSettings(settings);
+        perf.show(settings.perfGraph);
+        settingsUi.refresh();
+    }
     else if (e.code === 'KeyM') {
         settings.sound = !settings.sound;
         saveSettings(settings);

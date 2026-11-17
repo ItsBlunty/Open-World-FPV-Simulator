@@ -232,3 +232,14 @@ textarea { font: inherit; color: var(--text); background: #0f1217; border: 1px s
 .ed-list li.sel { background: rgba(255, 224, 102, 0.15); color: #ffe066; }
 .ed-list li strong { display: inline-block; min-width: 1.6em; }
 .ed-sel { border-left: 3px solid #ffe066; padding-left: 8px; margin: 6px 0; }
+
+/* the frame graph (ui/perf-overlay.ts): under the HUD's top right lines */
+#hud .perf { position: absolute; right: 18px; top: 104px; padding: 6px 8px 8px; background: rgba(10, 14, 20, 0.62); border-radius: 6px; text-shadow: none; }
+#hud .perf .cells { display: flex; gap: 12px; align-items: flex-end; justify-content: flex-end; margin-bottom: 5px; }
+#hud .perf .cell { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; line-height: 1.25; }
+#hud .perf .k { color: #c9d1dc; font-size: 11px; }
+#hud .perf b { font-weight: 400; color: #3fd0b6; font-variant-numeric: tabular-nums; }
+#hud .perf .big b { font-size: 22px; font-weight: 700; line-height: 1; }
+#hud .perf b.warn { color: #ffc23d; }
+#hud .perf b.bad { color: #ff6b5e; }
+#hud .perf canvas { display: block; }

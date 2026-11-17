@@ -38,6 +38,8 @@ export interface SettingsHost {
     onTraffic(): void;
     /** resolution scale changed: apply at once */
     onGraphics(): void;
+    /** the frame graph was switched (settings.perfGraph) */
+    onPerfGraph(): void;
     /** sound on or off, or a volume changed: apply at once */
     onSound(): void;
     /** the shadow setting differs from what this page started with (it applies on reload) */
@@ -248,6 +250,7 @@ export class SettingsUi {
                     { value: 'off', label: 'Off' },
                     { value: 'on', label: 'On' }
                 ], (v) => { s.clouds = v === 'on'; changed(); })),
+            this.check('Frame graph while flying: frame rate, its average and lows, frame time (F2)', s.perfGraph, (v) => { s.perfGraph = v; host.onPerfGraph(); host.save(); }),
             host.graphicsNow !== s.graphics && !host.graphicsPending()
                 ? h('p', { class: 'note' }, `This visit runs in ${graphicsName(host.graphicsNow)} mode: the page address says so (?lowspec).`)
                 : null,

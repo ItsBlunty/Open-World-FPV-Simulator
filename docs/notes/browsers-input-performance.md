@@ -598,3 +598,19 @@ two grabs of one view. `?selftest` matches; 663 tests (new: `view-cone.test.ts`)
 With both, Firefox's `renderer.render()` went 5.8 -> 1.3 ms a frame on this PC in the scripted flight.
 **Left open:** the sim's own traffic rules (0.2-0.3 ms) run for every mover, as they must (replays); trains, planes and
 the crane are not cut; a mover's shadow longer than the 25 m ball allows (a very low sun) would pop: the sun is fixed.
+
+**Then: a frame graph on a key** (contributor, 2026-11-17, with a Velocidrone screenshot: "If you press [F12] ... the
+current FPS value, average FPS value, and latency ... are displayed at the top right"). **Built:** F2 (F12 is the
+browser's own: a page cannot take it), or Settings > Graphics > Frame graph while flying, kept in the settings: at the
+top right under the HUD's lines, the frame rate over the last half second, its average over the last 10 s, the 1 % and
+0.1 % lows (the rate of the slowest 1 % and 0.1 % of those frames taken together: what a stutter shows in), a frame's
+time and in brackets the engine's own work in it, over a bar per frame of the last 120 (amber from 1.4x the usual
+frame, red from 2x). The engine times each frame (two clock reads round its frame function) and sends the intervals
+with the HUD snapshot (`HudSnapshot.frameMs`, `workMs`, `frameN`), so it is right with the engine in a worker too; the
+page keeps them (`ui/perf-stats.ts`, pure, tested) and redraws ten times a second (`ui/perf-overlay.ts`). Off, it costs
+the two clock reads. Our own layout and numbers, not a copy of another sim's.
+**Evidence:** headless Chrome (`plan-perf.mjs`, `perf-graph.png`): hidden at first, F2 shows it and it fills (avg 133,
+1 % 57, 0.1 % 19, 135 fps, 7.4 (1.9) ms), the setting is saved, F2 hides it. 75 files, 668 tests; typecheck clean.
+**Left open:** Firefox rounds page clocks to 1 ms, so there the lows and the work figure move in 1 ms steps; "latency"
+here is frame time, not stick-to-screen time (that needs the browser's Event Timing, noted under §2w's ideas); the graph
+is not shown in the replay viewer.

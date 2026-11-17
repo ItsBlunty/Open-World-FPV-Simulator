@@ -682,9 +682,25 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
     let prevT = performance.now();
     let fps = 0;
     let lastHud = -Infinity;
+    /**
+     * Each frame's interval and the engine's own work in it, kept until the next HUD snapshot takes them (the page's
+     * frame graph, ui/perf-overlay.ts). Two clock reads a frame; nothing the sim sees.
+     */
+    const FRAMES_KEPT = 64;
+    const frames = { n: 0, at: 0, frame: new Float32Array(FRAMES_KEPT), work: new Float32Array(FRAMES_KEPT) };
+    function timedFrame(): void {
+        const t0 = performance.now();
+        frame();
+        if (frames.at > 0 && frames.n < FRAMES_KEPT) {
+            frames.frame[frames.n] = t0 - frames.at;
+            frames.work[frames.n] = performance.now() - t0;
+            frames.n++;
+        }
+        frames.at = t0;
+    }
     const hudMsg: EngineMsg & { type: 'hud' } = {
         type: 'hud',
-        hud: { s: new Float64Array(session.sim.s.length), ch: new Float32Array(8), p: { cells: 0, crashOn: false, smallAngleDeg: 25 }, respawnIn: null, fps: 0, mode: 'fpv', freeCam: false, trial: session.trials.status() }
+        hud: { s: new Float64Array(session.sim.s.length), ch: new Float32Array(8), p: { cells: 0, crashOn: false, smallAngleDeg: 25 }, respawnIn: null, fps: 0, mode: 'fpv', freeCam: false, frameMs: new Float32Array(FRAMES_KEPT), workMs: new Float32Array(FRAMES_KEPT), frameN: 0, trial: session.trials.status() }
     };
     /** the sound's frame (audio/frame.ts), refilled and posted every frame; sim events read up to here */
     const audioMsg: EngineMsg & { type: 'audio' } = { type: 'audio', a: new Float32Array(A.size) };
@@ -812,6 +828,10 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
             h.mode = view.mode;
             h.freeCam = freeCam.active;
             h.trial = session.trials.status();
+            h.frameMs.set(frames.frame);
+            h.workMs.set(frames.work);
+            h.frameN = frames.n;
+            frames.n = 0;
             post(hudMsg);
         }
         trafficView.update(session.sim.tick, view.camera.position, params.has('alltraffic') ? undefined : viewCone());
@@ -901,5 +921,5 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
         cam.updateProjectionMatrix();
         view.update(session.sim.s, 0);
     }
-    renderer.setAnimationLoop(frame);
+    renderer.setAnimationLoop(timedFrame);
 }
