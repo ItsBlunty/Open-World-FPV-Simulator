@@ -270,8 +270,11 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
      */
     // Full graphics draws it the fast way (one wide face) when Settings > Camera > Lens drawing says so (graphics.ts
     // fastLens; owner, 2026-10-25); a change builds the view again.
+    // On WebGPU the exact lens draws its faces in one pass (fisheye.ts); ?facepasses draws a pass per face, to compare.
+    const onePassMax = gpuRenderer && (gpuRenderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend && !params.has('facepasses')
+        ? requiredLimits?.maxTextureDimension2D ?? 8192 : 0;
     const makeFisheye = (): FisheyeView => new FisheyeView({
-        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far,
+        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far, onePassMax,
         oversample: !lowSpec ? 1 : kit.graphics === 'low' ? LOW_SPEC_OVERSAMPLE : NO_GPU_OVERSAMPLE
     });
     let fisheye = makeFisheye();

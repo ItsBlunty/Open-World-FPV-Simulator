@@ -276,3 +276,27 @@ export function lensLayout(p: LensProfile, width: number, height: number, oversa
     });
     return { scaleX, scaleY, halfX: half.x, halfY: half.y, rMax, lut, faces };
 }
+
+/** Where each face goes when all are drawn into one target (fisheye.ts, one pass): its left edge, px; -1: not drawn. */
+export interface SharedFaces {
+    width: number;
+    height: number;
+    left: number[];
+}
+
+/**
+ * The faces side by side from the target's top left, in face order: the target's size and each face's left edge. Null
+ * when there is nothing to draw or the row is wider or taller than `max` (the GPU's largest texture): the faces then
+ * keep a target each. No gap is needed between them: every face's crop already has spare texels round what the lens reads.
+ */
+export function shareFaces(faces: readonly FaceLayout[], max: number): SharedFaces | null {
+    let width = 0, height = 0;
+    const left = faces.map((F) => {
+        if (F.width === 0) return -1;
+        const at = width;
+        width += F.width;
+        height = Math.max(height, F.height);
+        return at;
+    });
+    return width > 0 && width <= max && height <= max ? { width, height, left } : null;
+}

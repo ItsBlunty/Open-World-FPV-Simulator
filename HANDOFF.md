@@ -3,7 +3,7 @@
 The current state only. Rewrite it in place: don't add to it. Detail from finished work goes in the topic note under
 `docs/notes/` (see the list at the end); this file keeps one line per item and a link to its note.
 
-## State (2026-11-08)
+## State (2026-11-17)
 
 - **Live build:** https://itsblunty.github.io/Open-World-FPV-Simulator/ (CI publishes every push to `main`; if a run sits queued for good, as on 2026-10-19, a new push starts a fresh one).
 - **Milestones:** M0 done, M1 flown, M2 review done (`docs/physics-review.md`) and its first fix built (rotor inflow,
@@ -93,7 +93,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
   Motor idle (owner): zero-throttle rolls do rev the motors (mixer right); the sound's flat idle floor hid it, now a
   rising whirr; Betaflight's dynamic idle built (sim-core `dynIdle`, off by default, game picks 3400 rpm), Settings >
   World and physics > Motor idle. [physics §2f]
-- **Tests:** `pnpm test`: 71 files, 641 tests pass (2026-10-24) in 30 s (was 114 s; trimmed 2026-10-20; `FlightSession` `startTick` lets tests skip waiting for trains). [traffic §1y] `pnpm typecheck` clean (run it without `-s`: pnpm's silent flag hides tsc errors).
+- **Tests:** `pnpm test`: 73 files, 657 tests pass (2026-11-17) in 36 s (was 114 s; trimmed 2026-10-20; `FlightSession` `startTick` lets tests skip waiting for trains). [traffic §1y] `pnpm typecheck` clean (run it without `-s`: pnpm's silent flag hides tsc errors).
 - **Pinned hashes** (re-pin them on purpose when a change is meant to alter them):
   - flight self-test `1eb33767…`; classic physics `c1c4280b…` (`apps/fly/src/selftest.ts`, both new in 0.7.0)
   - traffic self-test `d157f30a…` (traffic v11: semis' acceleration and turns; the trains v3)
@@ -105,6 +105,9 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
   Firefox CPU a frame: fast lens 3.5 ms, exact 5.7 ms (was 4.5 / 7.8). Picture frozen with sound on in Firefox fixed (no
   AudioListener parameters there; a page error no longer stops the engine's frame) [§2t]. `?selftest` matches. [browsers-input-performance §2p-§2u]
   The engine runs on the page; `?render=worker` is opt-in. Low spec mode needs WebGL 2 only (works with GPU off, on WARP).
+  The exact lens in one pass (contributor, 2026-11-17, branch `firefox-one-pass-lens`, not shown to the owner): three r187, and on
+  WebGPU the lens's faces drawn into one target by one ArrayCamera; the same picture. Firefox CPU a frame 5.8 -> 2.9 ms
+  (no lens 2.4), Chrome 3.8 -> 1.6, on the contributor's PC; `?facepasses` draws it as before. [browsers-input-performance §2y]
 - **Accepted by the owner:** contacts, turtle mode, traffic, the free-fly camera, map v4, fisheye lenses, the menu,
   the replay viewer; on 2026-10-24: the city pass, golden props (count and 1 m reach),
   grader v1, low spec modes, chase see-through, railway, flight files, forest and yard, graphics layout, title card and
@@ -124,6 +127,9 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
 
 ## Waiting for the owner
 
+0c. **The lens in one pass (contributor, branch `firefox-one-pass-lens`):** fly Firefox and Chrome with a lens: frame rate, stutters,
+   anything drawn wrong (the seams between the lens's faces left and right of centre, clouds, glass, shadows)? `?facepasses` is the
+   old way, to compare. [browsers-input-performance §2y]
 0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? [physics §2v]
 1. **Report screen:** Esc > Settings > Help and about > Report or suggest, write a test report, Open on GitHub, look at the
    filled-in issue. Format right? Anything missing for replicating bugs? [feedback §0w]
@@ -213,7 +219,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
 | `map.md` | §0d, §0g, §0q: look pass, world pass (beams, windows, ramps), crane, names, doors; §2n: the crane at work; §1c: forest, trees, the yard filled out; §1g: the map joined up (city edge, roads out, paths, power line); §1q: flickering faces, the z-fight test; §1u: the Duga radar; §1w: the Duga remade; §1x: its dipoles and pipes; §2a: one dipole per bay |
 | `traffic.md` | §0e: solid traffic, signals, the junction network, left-turn arrows; §1p: people keeping apart, kerb waiting spots; §1t: vehicle kinds, pickups, semis and trailers, street vendors; §1v: contact asks scan the movers once a tick; §1y: the test suite trimmed; §1z: the quad trapped inside an SUV; §2i: semis' acceleration, right turns |
 | `camera-and-menu.md` | §0f free-fly camera, §0m fisheye lenses, §0n main menu and settings, §0x chase see-through circle, §1e graphics presets, §1f title card, pause menu, Settings tabs, §1k start point on the title card, back to main menu, data reset |
-| `browsers-input-performance.md` | §0h-0l: Firefox gamepad, input clock, render worker, warm-up, stutters, shadows; §1d: shadow distance; §1r: the shadow ring (bias); §2j: Ultra preset, shadow depth range; §2o: clouds, view distance, the far grass; §2p: Firefox review (what Firefox gives, how other engines handle it, wrong turns, options); §2q: log depth without EXT_clip_control, WebGPU vs WebGL 2 in Firefox; §2r: the fast fisheye lens (Lens drawing); §2s: level merged, clouds drift in the shader, lens 32-bit depth; §2t: Firefox frozen picture with sound on; §2u: Firefox back on the exact lens |
+| `browsers-input-performance.md` | §0h-0l: Firefox gamepad, input clock, render worker, warm-up, stutters, shadows; §1d: shadow distance; §1r: the shadow ring (bias); §2j: Ultra preset, shadow depth range; §2o: clouds, view distance, the far grass; §2p: Firefox review (what Firefox gives, how other engines handle it, wrong turns, options); §2q: log depth without EXT_clip_control, WebGPU vs WebGL 2 in Firefox; §2r: the fast fisheye lens (Lens drawing); §2s: level merged, clouds drift in the shader, lens 32-bit depth; §2t: Firefox frozen picture with sound on; §2u: Firefox back on the exact lens; §2y: the exact lens in one pass (ArrayCamera), three r187, what still writes buffers |
 | `physics.md` | §0o-0p: the M2 review and rotor inflow (sim-core/0.6.0), NeuroBEM check; §2f: motor idle, dynamic idle, the zero-throttle roll sound |
 | `collectibles.md` | §0r: golden props, bus shelters, billboards, dumpsters, the collection screen |
 | `saved-flights.md` | §0t: flights kept in the browser as stick logs, the replay check, the flights screen, opening a flight file |

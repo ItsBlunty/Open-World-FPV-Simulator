@@ -543,3 +543,41 @@ face is capped at 4096 texels (lens.ts MAX_SIZE), so on the owner's 2509x1371 sc
 Exact (`graphics.ts` `fastLens`, `isLensDrawing`). The Fast warning box no longer talks about Firefox. Checked headless:
 a saved 'auto' draws 3 faces. 646 tests; typecheck clean. Firefox's exact-lens cost after §2s: 5.7 ms CPU a frame at
 1280x715 (117 fps); at the owner's size not measured.
+
+## 2y. The exact lens in one pass, Three.js r187 (contributor, 2026-11-17): built, waiting to be flown
+
+**Asked:** "lets do those performance fixes from earlier, I reread blunty's notes and it seems like it affects him much
+more so even radio aside, it'd be a big benefit" (the lens cost of §2p-§2s). Evidence and tools:
+`docs/evidence/2026-11-17-one-pass-lens/results.md`.
+
+**Built:**
+- **three 0.186.1 -> 0.187.0** (MIT as before; `@types/three` with it). r187 writes an object's data once a frame where
+  r186 wrote it for every pass, which alone halves the buffer writes (498 -> 255 a frame), and it has what the one pass
+  needs: per-view culling for an ArrayCamera, its lighting, clipping and reversed-depth fixes.
+- **One pass** (`render/fisheye.ts`, `lens.ts` `shareFaces`): on WebGPU the exact lens draws its faces side by side
+  into one target (4x multisampled, half float, 32-bit depth, as the faces were) with one `THREE.ArrayCamera`, a
+  sub-camera per face with its crop and viewport, `perCameraFrustumCulled` on. The scene is walked, culled, sorted and
+  its objects' data written once; an object is drawn once per face it reaches. The lens pass reads the same texels from
+  the face's place in the shared target; no gap between faces (each crop already has 2 spare texels). A pass per face
+  stays for the WebGL 2 backend (the viewport's y runs the other way there; not built), for a layout wider than the GPU's
+  largest texture, and for `?facepasses`, to compare. The warm-up draws through the one pass (its pipelines are their own).
+  No setting: "Exact" is simply drawn this way. Rendering only; no sim state.
+
+**Evidence (the contributor's PC, RTX 3080):** CPU in `renderer.render()` a frame, Firefox 160 in a window: main 5.80 ms,
+r187 a pass per face 4.48, **one pass 2.87** (fast lens 2.55, no lens 2.37); at 2560 x 1355: 5.91 -> **2.44** (no lens
+2.27). Chrome 156: 3.83 -> 1.60. Buffer writes 498 -> 135 a frame. Same picture: 5-68 of 817 776 pixels differ at four
+pinned views (r187 against r186: 26-54). `?selftest` matches in Chrome and Firefox; low spec, the WebGL 2 backend, the
+fast lens, no lens, the chase camera and a resize draw. 73 files, 657 tests (new: `shareFaces` in `lens.test.ts`);
+typecheck clean.
+
+**Left open:**
+- Not flown by anyone; not measured on the owner's PC or on a weak GPU. The Firefox runs' frame rates were not
+  comparable (the window's own pacing varied), and two single long frames (92, 50 ms) in the one-pass runs were not
+  explained.
+- The shared target is one texture of all faces (3425 x 3233 at a 3200 x 1694 canvas): no more pixels than before, but
+  one allocation.
+- Draw order: the ArrayCamera's own view (150 deg) orders transparent things for all faces at once; no difference showed
+  in the pinned views (clouds, glass), but a sideways face could in principle blend two see-through things the other way.
+- What is left of a frame's 137 buffer writes is traffic and trains, about 60 kinds of instanced part each sending its
+  places once or twice a frame (554 KB); fewer traffic meshes or sending only what moved would be the next cut.
+- The WebGL 2 backend (Firefox on Linux) still draws a pass per face.
