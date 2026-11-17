@@ -1,7 +1,7 @@
 // Drive Firefox (WebDriver BiDi) or Chrome (CDP) over builds of the sim and run the cases of a plan file.
 // usage: node lens.mjs <firefox|firefox-headless|chrome|chrome-headless> <builds root> <plan.mjs> [case name filter]
 //   <builds root>: a folder of builds, each a copy of apps/fly/dist (served as /<name>/ on 127.0.0.1:18942)
-//   <plan.mjs>: exports `cases`: [{ name, url, settings?, run: async (api) => result }], api = { evalIn, ask, shot, sleep, ready }
+//   <plan.mjs>: exports `cases`: [{ name, url, settings?, run: async (api) => result }], api = { evalIn, ask, shot, sleep, ready, logs, mouse, key }
 // Firefox draws WebGPU only in a real window (headless has no adapter), so `firefox` opens one for the whole plan.
 // Its throwaway profile gets privacy.reduceTimerPrecision=false, so page clocks are not rounded to 1 ms while measuring.
 import { spawn } from 'node:child_process';
@@ -94,6 +94,9 @@ const api = {
     evalIn,
     /** run code in the engine (`fly` in scope), cloned result back */
     ask: (code) => evalIn(`(async () => JSON.stringify(await __fly.ask(${JSON.stringify(code)})))()`),
+    /** real input, Chrome only (CDP Input.dispatchMouseEvent / dispatchKeyEvent): a click that can capture the mouse, Ctrl+Z */
+    mouse: (type, x, y, o = {}) => cmd('Input.dispatchMouseEvent', { type, x, y, button: 'none', buttons: 0, clickCount: type === 'mouseMoved' ? 0 : 1, ...o }),
+    key: (type, o) => cmd('Input.dispatchKeyEvent', { type, ...o }),
     /** wait until the engine has started */
     ready: () => evalIn(`(async () => { ${READY} return JSON.stringify(window.__fly ? __fly.engine : 'no engine'); })()`)
 };
