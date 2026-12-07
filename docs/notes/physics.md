@@ -153,7 +153,7 @@ would give I_roll ~3.2e-3 and I_pitch ~3.0e-3 kg m^2 (NeuroBEM's 772 g quad: 2.5
 spacing is needed to turn these into inertia**. If I_yaw is near I_roll + I_pitch (~6e-3), kappa ~0.018 m and rotor
 inertia ~9e-6 kg m^2; with the preset's 6e-6 rotor inertia, I_yaw = 3.8e-3 and kappa = 0.0114 m.
 
-**Not measured:** drag (no airspeed in the log), prop wash, mass split.
+**Not measured:** drag (no airspeed in the log; since fitted from tracked flights, §2w), prop wash, mass split.
 
 **Preset built** (owner's answers: "225 corner to corner, and 138 front to rear"; "HQProp FlowerPig R29"; pack "either a
 1300 or a 1450mah, 6s"; camera angle not relevant - the game's Settings > Camera sets it):
@@ -177,3 +177,26 @@ the dropdown switches back to the Nazgul, no console errors (`settings-quad.jpg`
 hovers at about 35 % motor command instead of the measured 30 %, and holds thrust per rpm^2 constant (real: +20 % from
 hover to full). Betaflight's d_min, TPA and thrust_linear from the log are not modelled. Time trial times are not kept
 apart by quad.
+
+## 2w. The red one's drag from tracked flights (2026-12-07): built, waiting for the owner to fly
+
+§2v left drag at the Nazgul's estimates. Eight FPV shots of the red one, tracked to a 3D scan of where they were flown,
+were each fitted as a quad flight with sim-core's force model and one free scale on all drag (body and rotor). Detail,
+per-shot table and limits: `docs/evidence/2026-12-07-red-one-tracked-drag/`.
+
+| shot | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|
+| drag scale | 0.39 | 0.53 | 0.44 | 0.37 | 0.36 | 0.50 | 0.47 |
+
+Shot 1 (take-off, ground contact) left out. **Median 0.44** (spread 0.36-0.53): the real quad has well under half the
+drag the preset had. The flights cannot split body drag from rotor drag, so both get the same scale.
+
+**Preset changed** (`redone-6s`, source `measured:tracking`): `cda_horizontal_cm2` 200 -> 88, `cda_vertical_inflow_cm2`
+150 -> 66, `cda_vertical_cm2` 430 -> 189 (classic only), `rotor_drag_per_s` 0.52 -> 0.229; min / max from the spread.
+**Effect in sim-core:** full forward stick and throttle in Angle peaks at ~40 m/s instead of ~34; coasting level from
+20 m/s keeps 14 m/s after 1 s (was 9.3) and 7.5 after 3 s (was 2.7). The Nazgul is unchanged (it shares the old
+estimates; whether they are high for it too is open). Saved flights embed their preset, so old ones replay unchanged.
+
+**Evidence:** `test/redone-preset.test.ts` (drag 0.44 x the old values; the 1 s coast, old and new); the H.1 preset test
+now holds a measured `rotor_drag_per_s` to its own min / max instead of the 0.3-1.5 range for estimates; 656 tests
+pass, typecheck clean. Contributed from an Unreal port of sim-core that has flown this drag since 2026-11-18.

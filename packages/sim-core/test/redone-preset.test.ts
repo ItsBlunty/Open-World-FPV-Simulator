@@ -2,7 +2,7 @@
 // (docs/notes/physics.md §2v). Checks the squashed-X geometry, that the compiled model reproduces the log's
 // measurements, and that it flips slower in pitch than in roll as the log shows (the true-X Nazgul as control).
 import { describe, expect, it } from 'vitest';
-import { compileParams } from '../src/index';
+import { S, compileParams } from '../src/index';
 import { hovering, params, preset, rate } from './model-helpers';
 
 const RPM = 60 / (2 * Math.PI);
@@ -83,5 +83,31 @@ describe('red one flies its geometry', () => {
         const nRoll = rateAfterFullStick('nazgulf5v3-6s', 'roll');
         const nPitch = rateAfterFullStick('nazgulf5v3-6s', 'pitch');
         expect(Math.abs(nPitch - nRoll) / nRoll).toBeLessThan(0.05);
+    });
+});
+
+describe('red one: drag from tracked flights (docs/notes/physics.md §2w)', () => {
+    const p = params('redone-6s');
+    const n = params('nazgulf5v3-6s');
+
+    it('body and rotor drag are 0.44 x the estimates it had before (Nazgul drag areas, rotor drag 0.52)', () => {
+        for (let i = 0; i < 3; i++) expect(p.cda[i] / n.cda[i]).toBeCloseTo(0.44, 2);
+        expect(p.ductDrag / 0.52).toBeCloseTo(0.44, 2);
+    });
+
+    it('keeps more speed coasting level from 20 m/s than with the old drag (1 s: 14 against 9.3 m/s)', () => {
+        const coast = (q: typeof p) => {
+            const { sim } = hovering(q, 'angle');
+            sim.s[S.vz] = -20;
+            for (let i = 0; i < 1000; i++) sim.step();
+            return Math.hypot(sim.s[S.vx], sim.s[S.vz]);
+        };
+        const old = preset('redone-6s');
+        old.fields.cda_horizontal_cm2.value = 200;
+        old.fields.cda_vertical_cm2.value = 430;
+        old.fields.cda_vertical_inflow_cm2.value = 150;
+        old.fields.rotor_drag_per_s.value = 0.52;
+        expect(coast(p)).toBeCloseTo(14.0, 0);
+        expect(coast(compileParams(old))).toBeCloseTo(9.3, 0);
     });
 });
