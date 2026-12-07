@@ -40,7 +40,7 @@
     "pid_pitch": { "value": [58, 115, 45, 140], "source": "measured:blackbox", "note": "d_min 33 not modelled" },
     "pid_yaw": { "value": [56, 110, 0, 135], "source": "measured:blackbox" },
     "throttle": { "value": { "mid": 30, "expo": 0 }, "source": "measured:blackbox" },
-    "rotor_drag_per_s": { "value": 0.229, "source": "measured:tracking", "min": 0.19, "max": 0.28, "note": "0.44 x the Nazgul's 0.52, as cda_horizontal_cm2: the tracking fits body and rotor drag with one scale and cannot tell them apart" },
+    "rotor_drag_per_s": { "value": 0.229, "source": "measured:tracking", "min": 0.19, "max": 0.28, "note": "0.44 x the 0.52 estimate it had (momentum theory, as the Nazgul), as cda_horizontal_cm2: the tracking fits body and rotor drag with one scale and cannot tell them apart" },
     "rotor_inertia_kgm2": { "value": 5.9e-6, "source": "estimate", "min": 4e-6, "max": 8e-6, "note": "4.4 g prop (0.2 m R^2 = 3.7e-6) + 2207.5 bell (about 15 g at 12 mm = 2.2e-6); sets I_yaw and kappa through the measured ratios" },
     "wake_loss": { "value": 0.25, "source": "estimate", "min": 0, "max": 0.5, "note": "the Nazgul's estimate" },
     "wake_shake": { "value": 0.3, "source": "estimate", "min": 0, "max": 0.6, "note": "the Nazgul's estimate" }

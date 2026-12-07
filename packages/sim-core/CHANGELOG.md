@@ -5,7 +5,7 @@ Versions follow `SIM_CORE_VERSION` in `src/index.ts`. It changes whenever a chan
 ## Unreleased (no trace change)
 
 - Preset `redone-6s`: drag from tracked flights of the quad (docs/notes/physics.md §2w): `cda_horizontal_cm2` 88,
-  `cda_vertical_cm2` 189, `cda_vertical_inflow_cm2` 66, `rotor_drag_per_s` 0.229 (0.44 x the Nazgul estimates it had).
+  `cda_vertical_cm2` 189, `cda_vertical_inflow_cm2` 66, `rotor_drag_per_s` 0.229 (0.44 x the estimates it had).
   Engine unchanged; saved flights embed their preset. Tests: `test/redone-preset.test.ts`, `test/model-physics.test.ts` (H.1).
 
 - Preset field `motor_spacing_front_rear_mm` (optional): a squashed or stretched X. The side-to-side spacing follows from
