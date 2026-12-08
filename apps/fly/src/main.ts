@@ -30,6 +30,9 @@ import { GamepadSource, gamepadKey, padClock } from './devices/gamepad';
 import { findSavedGamepad, findSavedHid } from './devices/reconnect';
 import { Hud } from './ui/hud';
 import { PerfOverlay } from './ui/perf-overlay';
+import { PerfLog, perfCsv, summarize, summaryLine } from './perf-log';
+import type { PerfVisit, RadioNow } from './perf-log';
+import { KEEP_VISITS, clearPerfVisits, listPerfVisits, putPerfVisit } from './perf-log-store';
 import { RadioSetup } from './ui/radio-setup';
 import { SettingsUi, closeButton } from './ui/settings-ui';
 import type { SettingsTab } from './ui/settings-ui';
@@ -314,6 +317,7 @@ function onEngine(e: MessageEvent<EngineMsg>): void {
     } else if (m.type === 'hud') {
         hudSnap = m.hud;
         perf.take(m.hud.frameMs, m.hud.workMs, m.hud.frameN);
+        perfLog.take(m.hud.frameMs, m.hud.workMs, m.hud.frameN, sentPaused === false && !replayUi.open, performance.now() / 1000, radioNow());
         drawHud();
     } else if (m.type === 'error') {
         if (worker && !engineReady) return fallBack(m.message);
@@ -447,6 +451,46 @@ const hud = new Hud();
 const perf = new PerfOverlay();
 hud.el.append(perf.el);
 perf.show(settings.perfGraph);
+
+/**
+ * The performance log (perf-log.ts; contributor, 2026-11-18: "Yes a log would be helpful"): what the frame graph and
+ * the bottom line show, once a second while flying, kept for every visit; Settings > Graphics downloads it.
+ */
+const perfLog = new PerfLog(Date.now(), []);
+function radioNow(): RadioNow | null {
+    if (!device) return null;
+    perfLog.seen(`${device.name} (${device.kind})`);
+    // the stick timing columns (age, gaps, clumping) come with the radio timing readout (branch firefox-radio-rate,
+    // devices/arrival.ts); until then the log has the report rate alone
+    return { kind: device.kind, hz: rate.hz, ageMs: null, p95Ms: null, maxMs: null, clumped: null };
+}
+/** what the page runs with, written into the log each time it is saved (the renderer is known only once it started) */
+function perfHeader(): [string, string][] {
+    const s = settings;
+    return [
+        ['build', `${__BUILD__.commit} (${__BUILD__.date})`],
+        ['browser', navigator.userAgent],
+        ['screen', `${innerWidth} x ${innerHeight} CSS px, ${devicePixelRatio}x`],
+        ['gpu', gpu() ?? 'unknown'],
+        ['renderer', `${backend}, ${engineWhere()}`],
+        ['graphics', `${graphicsName(graphicsNow)}; resolution ${Math.round(s.renderScale * 100)} %; shadows ${shadowsOn ? s.shadowReach : 'off'}; view ${s.viewDistance}; clouds ${s.clouds ? 'on' : 'off'}; lens ${s.lens} (${s.lensDrawing})`],
+        ['quad', quad.label],
+        ['world', mapId || 'not started'],
+        ['address', location.search || '(none)']
+    ];
+}
+let perfSaving = false;
+async function savePerfLog(): Promise<void> {
+    if (perfSaving || !perfLog.taken() || perfLog.visit.rows.length === 0) return;
+    perfSaving = true;
+    perfLog.visit.header = perfHeader();
+    await putPerfVisit(perfLog.visit);
+    perfSaving = false;
+}
+// every 20 s, and when the page is hidden or left (UI only: the log is not sim state)
+setInterval(() => void savePerfLog(), 20_000);
+addEventListener('pagehide', () => void savePerfLog());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void savePerfLog(); });
 const setup = new RadioSetup();
 const settingsUi = new SettingsUi();
 const collectionUi = new CollectionUi();
@@ -988,6 +1032,46 @@ function startPoint(): HTMLElement {
 let confirmData: 'defaults' | 'all' | null = null;
 
 /** Settings > Help and about: back to the default settings, or forget everything kept in this browser (owner, 2026-10-19). */
+/** Settings > Graphics: the kept performance logs, newest first, each to download as a CSV file. */
+function perfLogSection(): Child[] {
+    const list = h('div', { class: 'perf-logs' }, h('p', { class: 'muted' }, 'Reading…'));
+    const fill = async (): Promise<void> => {
+        await savePerfLog();
+        const visits = await listPerfVisits();
+        if (visits.length === 0) return clear(list, h('p', { class: 'muted' }, 'Nothing yet: a log starts once you have flown a second or two.'));
+        // deleting asks for a second click, as Settings' other erasing buttons do
+        const del = h('button', {
+            onclick: async () => {
+                if (del.textContent !== 'Click again to delete them') {
+                    del.textContent = 'Click again to delete them';
+                    del.className = 'danger';
+                    return;
+                }
+                await clearPerfVisits();
+                void fill();
+            }
+        }, 'Delete the logs');
+        clear(list, ...visits.map((v) => h('div', { class: 'row' },
+            h('span', {}, `${flightTitle(v.id)}${v.id === perfLog.visit.id ? ' (this visit)' : ''}: ${summaryLine(summarize(v))}`),
+            h('button', { onclick: () => downloadPerfLog(v) }, 'Download'))),
+        h('div', { class: 'row' }, del));
+    };
+    void fill();
+    return [
+        h('h2', {}, 'Performance log'),
+        h('p', { class: 'note' }, `While you fly, the frame rate and the radio's timing are written down once a second, the numbers of the frame graph and of the bottom line. The last ${KEEP_VISITS} visits are kept in this browser. A download is a CSV file for a spreadsheet or Python; its first lines say what the game ran with.`),
+        list
+    ];
+}
+
+function downloadPerfLog(v: PerfVisit): void {
+    const at = new Date(v.id);
+    const url = URL.createObjectURL(new Blob([perfCsv(v, at.toString())], { type: 'text/csv' }));
+    const a = h('a', { href: url, download: `owfpv-perf-${at.toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function dataSection(): Child[] {
     const button = (what: 'defaults' | 'all', label: string, sure: string, act: () => Promise<void> | void): HTMLElement =>
         h('button', {
@@ -1011,6 +1095,7 @@ function dataSection(): Child[] {
             button('all', 'Clear all data', 'Click again to erase everything', async () => {
                 clearStoredSettings();
                 await clearFlights();
+                await clearPerfVisits();
             }))
     ];
 }
@@ -1039,6 +1124,7 @@ function credits(): HTMLElement {
 function pageSections(tab: SettingsTab, where: 'top' | 'bottom'): Child[] {
     const hidOk = HidSource.supported();
     if (tab === 'graphics' && where === 'top') return [noGpuNotice(true)];
+    if (tab === 'graphics' && where === 'bottom') return perfLogSection();
     if (tab === 'radio') return where === 'top' ? [browserNotice(hidOk), ...controllerSection(hidOk)] : controlsSection();
     if (tab === 'about' && where === 'top') {
         return [

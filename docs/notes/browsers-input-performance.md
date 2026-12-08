@@ -618,3 +618,34 @@ is not shown in the replay viewer.
 numbers, the rate now large at the right over the frame time, and the graph now the frame rate of each frame as a filled
 shape (the average at three quarters of the height, a round number at the top, dips in amber and red, the engine's own
 work in its corner). `perf-graph.png` is the new look.
+
+## 2z. Flown, and a performance log (contributor, 2026-11-18; brought to this branch 2026-12-07)
+
+**Flown.** The contributor flew this work in a test build (this branch merged with the Air75 II presets and the radio
+helper's branch) in Firefox, by the ordinary gamepad path (the helper not running), with a HelloRadioSky V12 Max:
+
+> "I flew it last night and performance is good, it feels very reactive. I hadn't flown in a sim or IRL in a week or two
+> but was able to fly the sim 75mm drone similar to how I fly my real ones."
+
+No numbers were kept from that flight ("were the latency numbers logged?": no, the frame graph is on the screen only),
+so: "Yes a log would be helpful".
+
+**The performance log.**
+- While flying (not paused, not in a menu or the replay viewer), once a second, a row of what the frame graph and the
+  HUD's bottom line show: frames that second, its longest frame, the engine's own work a frame, how the radio reached
+  the page and its reports a second. With the radio timing readout (branch `firefox-radio-rate`) the same rows also
+  carry how old the newest stick sample was, the gaps between samples and clumping; on this branch those columns are
+  empty. Every frame's time also goes in a histogram (0.1 ms bins to 100 ms), so the visit's average and 1 % / 0.1 %
+  lows are exact.
+- Kept in this browser for every visit, the newest 30 (IndexedDB database `owfpv-perf`, its own, so the saved flights'
+  database is not touched); saved every 20 s and when the page is hidden or closed; an hour is about 200 KB. Clear all
+  data deletes them too.
+- Settings > Graphics > Performance log: one line a visit, Download (a CSV file: '#' lines with the build, browser,
+  screen, GPU, renderer, graphics settings, quad, world, radios seen and a summary, then a row a second;
+  `pandas.read_csv(path, comment='#')`), Delete the logs (asks for a second click).
+- Not a stick-to-picture latency: the page sees when a stick sample reached it and how long frames took, not the time
+  on the way in (USB, the browser) or out to the screen.
+- `apps/fly/src/perf-log.ts` (pure: rows, summary, CSV), `perf-log-store.ts`, `main.ts` (fed with each HUD message
+  beside the frame graph; the Settings section). UI only: nothing feeds the sim.
+- Evidence `docs/evidence/2026-11-18-perf-log/`: headless Chrome with the demo sticks, 12 rows after 25 s, the list,
+  the CSV. Not run with a real radio in a browser, not run in Firefox. 5 tests, 673 pass.

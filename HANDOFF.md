@@ -110,6 +110,8 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
   (no lens 2.4), Chrome 3.8 -> 1.6, on the contributor's PC; `?facepasses` draws it as before. Traffic the camera cannot see is
   left out (not placed, sent or drawn; `?alltraffic` to compare): Firefox 2.6 -> 1.3 ms in the scripted flight. A frame graph on F2
   (or Settings > Graphics): frame rate, average, 1 % and 0.1 % lows, frame time, a bar per frame. [browsers-input-performance §2y]
+  Flown by the contributor in Firefox (gamepad path): "performance is good, it feels very reactive". A performance log: a row a
+  second while flying, kept per visit, Settings > Graphics > Performance log > Download (CSV). [§2z]
 - **Accepted by the owner:** contacts, turtle mode, traffic, the free-fly camera, map v4, fisheye lenses, the menu,
   the replay viewer; on 2026-10-24: the city pass, golden props (count and 1 m reach),
   grader v1, low spec modes, chase see-through, railway, flight files, forest and yard, graphics layout, title card and
@@ -132,7 +134,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
 0c. **The lens in one pass (contributor, branch `firefox-one-pass-lens`):** fly Firefox and Chrome with a lens: frame rate, stutters,
    anything drawn wrong (the seams between the lens's faces left and right of centre, clouds, glass, shadows)? `?facepasses` is the
    old way, to compare. Traffic: turn fast in the city: does a car, a person or a shadow pop in at the picture's edge? `?alltraffic`
-   draws it all. [browsers-input-performance §2y]
+   draws it all. Then Settings > Graphics > Performance log > Download and attach the CSV. [browsers-input-performance §2y, §2z]
 0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? [physics §2v]
 1. **Report screen:** Esc > Settings > Help and about > Report or suggest, write a test report, Open on GitHub, look at the
    filled-in issue. Format right? Anything missing for replicating bugs? [feedback §0w]

@@ -1,0 +1,23 @@
+Performance log (built 2026-11-18 on the test build, brought to this branch 2026-12-07)
+
+Run: this branch built and copied to <builds>/perflog/, then
+  SIZE=1600x960 node docs/evidence/2026-11-17-one-pass-lens/lens.mjs chrome-headless <builds> plan-perflog.mjs
+(headless Chrome 158, WebGPU on the page, ?demo: the scripted demo sticks, no radio). Raw output: perflog-out.jsonl.
+
+- After 25 s of the demo the visit was in IndexedDB (database owfpv-perf, store visits) with 12 rows, one a second of
+  flying from t 8.7 s, 3000 frames counted, and the header: build, browser, screen, GPU, renderer, graphics settings,
+  quad, world, address.
+- Settings > Graphics > Performance log listed it: "Dec 7, 08:17 PM (this visit): 24 s flown, 240 fps, 1% low 123,
+  no radio", with Download and Delete the logs (opening the list saves the visit first).
+- Download made owfpv-perf-2026-12-08-01-17-21.csv (the name is in UTC): '#' lines with what the game ran with and a
+  summary ("24 s flown, 5967 frames; 239.5 fps average, 1% low 122.6, 0.1% low 33.5, longest frame 109.3 ms"), the
+  columns explained, then the header line and a row a second. The first row's 109 ms frame is the start's hitch.
+- perflog-settings.jpg: the section in Settings > Graphics.
+- Console: the PCFSoftShadowMap warning only, no errors.
+
+On this branch the radio columns have the input kind and the report rate only; stick age, gaps and clumping come with
+the radio timing readout (branch firefox-radio-rate, devices/arrival.ts) and stay empty until then. On the test build,
+which has both, the same log filled them (Node tests check the columns with a radio). Not checked with a real radio in
+a browser (none headless); not run in Firefox.
+
+pnpm test: 76 files, 673 pass (5 new in apps/fly/test/perf-log.test.ts); pnpm typecheck clean.
