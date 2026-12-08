@@ -57,8 +57,11 @@ describe('red one: capsule collider on a mesh', () => {
         // a closed room with a rail across it; a tumbling drop, then an armed punch into the wall
         const b = new MeshBuilder().box([-2, 0, -2], [2, 2, 2]).box([-1, 0, -0.6], [1, 0.05, -0.595]);
         const room = new MeshContactWorld(b.positions, b.indices);
-        const run = (p: SimParams): Float64Array[] => {
-            const sim = new Sim(p, room);
+        // the same room with no capsule query (ContactWorld.nearSegment left out): the ball gates alone
+        const noSeg = Object.create(room) as MeshContactWorld;
+        (noSeg as { nearSegment?: unknown }).nearSegment = undefined;
+        const run = (p: SimParams, world: MeshContactWorld = room): Float64Array[] => {
+            const sim = new Sim(p, world);
             sim.setChannels([0, 0, -1, 0, -1, -1, 0, 0]);
             sim.reset(0.3, 0.8, 0.2, 0.4);
             sim.step();
@@ -78,9 +81,14 @@ describe('red one: capsule collider on a mesh', () => {
         };
         expect(caps.sphereGroups).not.toBeNull();
         const gated = run(caps);
+        const balls = run(caps, noSeg);
         const plain = run({ ...caps, sphereGroups: null });
         expect(gated.length).toBe(plain.length);
+        expect(balls.length).toBe(plain.length);
         expect(gated[gated.length - 1][0], 'contact events').toBeGreaterThan(0);
-        for (let i = 0; i < gated.length; i++) expect(Array.from(gated[i]), `sample ${i}`).toEqual(Array.from(plain[i]));
+        for (let i = 0; i < gated.length; i++) {
+            expect(Array.from(gated[i]), `sample ${i}`).toEqual(Array.from(plain[i]));
+            expect(Array.from(balls[i]), `sample ${i}, ball gates only`).toEqual(Array.from(plain[i]));
+        }
     });
 });

@@ -223,10 +223,21 @@ not read.
   `pushClear` test the bounding ball (`boundRadius`, 171 mm) first, then each chain's ball, then the spheres of the chains
   that meet something. Exact: the same flight with and without the gates gives bit-identical states (test).
 - `SimParams.sphereMotor`: each sphere's motor, or -1. Prop strikes read it instead of assuming spheres 0-3 are the ducts.
+- `ContactWorld.nearSegment(a, b, r)` (optional): is anything within r of the segment a-b? After a chain's ball meets
+  something, contacts, the sweep and `pushClear` ask it once for the capsule between the chain's end spheres, and skip
+  the chain's spheres on a no. The radius asked: the end sphere's radius plus the contact margin (contacts); its radius
+  (`pushClear`); and for the sweep, its swept radius plus the larger end-sphere pad and travel this tick (a chain's
+  sphere centres are evenly spaced on a segment at both ends of the tick, so no sphere moves or is padded more than an
+  end sphere); plus 1 um of rounding spare (`SEG_SPARE`). Exact: the same flight with the capsule gate, with ball gates
+  only and with no gates gives bit-identical states (test). A world may answer yes when nothing is near, never no when
+  something is; worlds that report moving surfaces beyond r leave the method out, and wrappers whose inner world has
+  none answer yes. MeshContactWorld drops a triangle when both ends lie beyond r on the same side of its plane, then
+  runs the sphere and sweep tests from the first end. PlatformContact adds its disc; CourseWorld forwards it.
 - Cost (Node, one 1 ms tick, a 12-triangle test room): in the air 2.6 us (the Nazgul 7.4); resting on the floor
-  ~385 us (the Nazgul 14). At rest about 80 spheres of the bottom capsules are within the 5 mm contact margin of the
-  floor (18 touch it), and the sweep and `pushClear` query each of them every tick. A capsule query in ContactWorld would cut that; not done here, since it
-  changes the world interface.
+  ~150 us (the Nazgul 14), ~430 us with ball gates only. At rest every chain's ball reaches the floor; about 80 spheres
+  of the bottom capsules are within the 5 mm contact margin of the floor (18 touch it), and only the chains near it are
+  queried. On a 6 m floor of 80 000 triangles the capsule gate gains nothing measurable (~430 us both ways). Numbers in
+  docs/evidence/2026-12-08-red-one-collider-camera.
 
 **Camera** (`camera_pos_mm`, `measured:cad`; `SimParams.cameraLens`): the O4 Pro's lens, at (0, 13, -70.4) mm.
 `compileParams` refuses a lens that is not at least 2 mm (`LENS_SPARE`) inside the collider. `cameraLens.clear` is the

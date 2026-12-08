@@ -59,6 +59,15 @@ export interface ContactWorld {
      */
     contacts(x: number, y: number, z: number, r: number, out: Float64Array, max: number, vel?: Float64Array): number;
     /**
+     * Optional: is any surface within r of the segment A-B (distance r included)? It may answer yes when none is, never
+     * no when one is: no means contacts() and pushOut() of radius r anywhere on the segment find nothing, and no sweep
+     * of radius r - travel starting on it touches anything within a travel. Capsule colliders (SimParams.sphereGroups)
+     * ask it once per capsule before asking about the capsule's spheres. A world whose contacts() reports a moving
+     * surface beyond r (sim-core/0.5.0) leaves it out or covers that motion; a wrapper whose inner world leaves it out
+     * answers yes. Answers change nothing but the time taken.
+     */
+    nearSegment?(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean;
+    /**
      * A world whose surfaces move (sim-core/0.5.0) places them where they are at this tick. The sim calls it at the
      * start of every step (parked or not), before any query; the surfaces must be a function of the tick alone (replays).
      */
@@ -183,6 +192,11 @@ const SOLVE_PASSES = 24;
 const CN = 25;
 /** pose push-out passes for what penetration is left after the solve */
 const PUSH_PASSES = 3;
+/**
+ * Capsule gates (ContactWorld.nearSegment): added to every radius asked, so the rounding between a chain's end spheres
+ * and the ones between them (on the segment to about 1e-16 m) can only make a gate say yes, m [numerical choice]
+ */
+const SEG_SPARE = 1e-6;
 /** approach speeds under this do not bounce (a resting craft's 1 ms of fall is 0.01 m/s) [estimate] */
 const BOUNCE_MIN = 0.25;
 /** an impact faster than this is a 'contact' event (upstream's value) */
@@ -1170,6 +1184,16 @@ export class Sim {
                 const gx = px + R[0] * lx + R[1] * ly + R[2] * lz, gy = py + R[3] * lx + R[4] * ly + R[5] * lz, gz = pz + R[6] * lx + R[7] * ly + R[8] * lz;
                 if (world.contacts(gx, gy, gz, this.gr[g] + SPEC_MARGIN, q, 1, v) === 0) continue;
                 i0 = G[g * 6]; i1 = i0 + G[g * 6 + 1];
+                // then the capsule itself, between its end spheres (a world that can tell: ContactWorld.nearSegment)
+                if (world.nearSegment) {
+                    const ax = sp[i0 * 4], ay = sp[i0 * 4 + 1], az = sp[i0 * 4 + 2];
+                    const bx = sp[i1 * 4 - 4], by = sp[i1 * 4 - 3], bz = sp[i1 * 4 - 2];
+                    if (!world.nearSegment(
+                        px + (R[0] * ax + R[1] * ay + R[2] * az), py + (R[3] * ax + R[4] * ay + R[5] * az), pz + (R[6] * ax + R[7] * ay + R[8] * az),
+                        px + (R[0] * bx + R[1] * by + R[2] * bz), py + (R[3] * bx + R[4] * by + R[5] * bz), pz + (R[6] * bx + R[7] * by + R[8] * bz),
+                        this.rr[i0] + SPEC_MARGIN + SEG_SPARE
+                    )) continue;
+                }
             }
             for (let i = i0; i < i1; i++) {
                 const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2], ri = this.rr[i];
@@ -1402,6 +1426,7 @@ export class Sim {
             this.gpad[0] = (Math.sqrt(gl[g * 3] * gl[g * 3] + gl[g * 3 + 1] * gl[g * 3 + 1] + gl[g * 3 + 2] * gl[g * 3 + 2]) + this.gr[g]) * chord + 1e-9;
             if (world.sweep(this.gc0[g], this.gc1[g], this.grs[g], this.gpad, 1, this.cout) < 0) continue;
             const i1 = G[g * 6] + G[g * 6 + 1];
+            if (world.nearSegment && !this.chainMayHit(world, G[g * 6], i1 - 1)) continue;
             for (let i = G[g * 6]; i < i1; i++, k++) {
                 this.kc0[k * 3] = this.c0[i * 3]; this.kc0[k * 3 + 1] = this.c0[i * 3 + 1]; this.kc0[k * 3 + 2] = this.c0[i * 3 + 2];
                 this.kc1[k * 3] = this.c1[i * 3]; this.kc1[k * 3 + 1] = this.c1[i * 3 + 1]; this.kc1[k * 3 + 2] = this.c1[i * 3 + 2];
@@ -1410,6 +1435,25 @@ export class Sim {
             }
         }
         return k > 0 ? world.sweep(this.kc0, this.kc1, this.krs, this.kpad, k, this.cout) : -1;
+    }
+
+    /**
+     * gatedSweep's capsule gate for the chain of spheres a..b (ContactWorld.nearSegment). Each sphere's centre moves on a
+     * line, and the chain's centres are evenly spaced on its segment at the start and the end of the tick, so a sphere
+     * moves no further than the farther-moving end sphere, and is padded no more than the end sphere farther from the
+     * centre of mass (both distances grow towards the ends). A sphere whose sweep touches something therefore starts
+     * within its swept radius plus that travel of it, on the segment between the end spheres' start centres.
+     */
+    private chainMayHit(world: ContactWorld, a: number, b: number): boolean {
+        const c0 = this.c0, c1 = this.c1;
+        const ax = c1[a * 3] - c0[a * 3], ay = c1[a * 3 + 1] - c0[a * 3 + 1], az = c1[a * 3 + 2] - c0[a * 3 + 2];
+        const bx = c1[b * 3] - c0[b * 3], by = c1[b * 3 + 1] - c0[b * 3 + 1], bz = c1[b * 3 + 2] - c0[b * 3 + 2];
+        const ta = Math.sqrt(ax * ax + ay * ay + az * az), tb = Math.sqrt(bx * bx + by * by + bz * bz);
+        const pad = this.pad[a] > this.pad[b] ? this.pad[a] : this.pad[b];
+        return world.nearSegment!(
+            c0[a * 3], c0[a * 3 + 1], c0[a * 3 + 2], c0[b * 3], c0[b * 3 + 1], c0[b * 3 + 2],
+            this.rs[a] + pad + (ta > tb ? ta : tb) + SEG_SPARE
+        );
     }
 
     /**
@@ -1438,6 +1482,15 @@ export class Sim {
                     const gz = s[S.pz] + R[6] * lx + R[7] * ly + R[8] * lz;
                     if (!world.pushOut(gx, gy, gz, this.gr[g], u)) continue;
                     i0 = G[g * 6]; i1 = i0 + G[g * 6 + 1];
+                    if (world.nearSegment) {
+                        const ax = sp[i0 * 4], ay = sp[i0 * 4 + 1], az = sp[i0 * 4 + 2];
+                        const bx = sp[i1 * 4 - 4], by = sp[i1 * 4 - 3], bz = sp[i1 * 4 - 2];
+                        if (!world.nearSegment(
+                            s[S.px] + R[0] * ax + R[1] * ay + R[2] * az, s[S.py] + R[3] * ax + R[4] * ay + R[5] * az, s[S.pz] + R[6] * ax + R[7] * ay + R[8] * az,
+                            s[S.px] + R[0] * bx + R[1] * by + R[2] * bz, s[S.py] + R[3] * bx + R[4] * by + R[5] * bz, s[S.pz] + R[6] * bx + R[7] * by + R[8] * bz,
+                            this.rr[i0] + SEG_SPARE
+                        )) continue;
+                    }
                 }
                 for (let i = i0; i < i1; i++) {
                     const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2];

@@ -78,10 +78,15 @@ strikes on that prop's motor.
 
 Node 25, one 1 ms tick, the 12-triangle test room (`test/room.ts`), best of 5 x 4000 ticks:
 
-| | Nazgul | red one, gated | red one, no gates |
-|---|---|---|---|
-| in the air | 7.4 us | 2.6 us | 248 us |
-| resting on the floor | 13.9 us | 385 us | 363 us |
+| | Nazgul | red one, ball + capsule gates | red one, ball gates only | red one, no gates |
+|---|---|---|---|---|
+| in the air | 7.4 us | 2.6 us | 2.6 us | 248 us |
+| resting on the floor | 13.9 us | ~150 us | ~430 us | ~460 us |
 
-At rest the cost is the fast-impact sweep (~180 us) and `pushClear` (~140 us). Both query each sphere near the floor
-every tick. A capsule query in ContactWorld would cut this, but it changes the world interface.
+With the ball gates only, the resting cost is the fast-impact sweep and `pushClear`. Every chain's ball reaches the
+floor, so both query all 192 spheres every tick. The capsule gate (`ContactWorld.nearSegment`, one query per capsule
+between its end spheres) drops the chains that are only near the floor: per tick, sweep spheres go from 197 to 21,
+`pushOut` queries from 499 to 134 and `contacts` queries from 197 to 101. A 6 m slab (2 triangles on top) goes from
+108 to 103 us. A 6 m floor of 80 000 triangles with a 2 mm ripple stays at ~430 us both ways (no measurable gain there).
+In the air the bounding ball meets nothing, so the capsule gate is never asked and the cost is the same. Resting numbers
+vary by about 15 % between runs.

@@ -75,6 +75,20 @@ export class PlatformContact implements ContactWorld {
         return k + 1;
     }
 
+    /**
+     * ContactWorld.nearSegment: the scene's answer (yes when it cannot tell), then the disc. The disc touches a point
+     * at or above its top and less than r over it (contacts, pushOut), or, two-way, a sweep from up to r below it;
+     * across, the box of the segment grown by r against the disc's square, which also covers a sweep that starts beside
+     * the disc and lands on it.
+     */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        if (this.inner && (this.inner.nearSegment?.(ax, ay, az, bx, by, bz, r) ?? true)) return true;
+        const lo = ay < by ? ay : by, hi = ay > by ? ay : by;
+        if (hi < this.y - ABOVE_TOL - (this.oneWay ? 0 : r) || lo >= this.y + r) return false;
+        const e = this.r + r;
+        return !((ax > bx ? ax : bx) < this.x - e || (ax < bx ? ax : bx) > this.x + e || (az > bz ? az : bz) < this.z - e || (az < bz ? az : bz) > this.z + e);
+    }
+
     pushOut(x: number, y: number, z: number, r: number, out: { x: number; y: number; z: number }): boolean {
         if (this.inner && this.inner.pushOut(x, y, z, r, out)) return true;
         // only a sphere whose centre is above the top is lifted onto it (one-way)

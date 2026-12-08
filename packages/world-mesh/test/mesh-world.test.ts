@@ -225,3 +225,21 @@ describe('build', () => {
         expect(w.queryRay(0, 0, 0, 1, 0, 0, 10)).toBeNull();
     });
 });
+
+describe('MeshContactWorld.nearSegment', () => {
+    // one triangle in the plane y = 0, covering x, z in [0, 1] below the diagonal
+    const w = new MeshContactWorld(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), new Uint32Array([0, 1, 2]));
+
+    it('says yes within r of the triangle and no beyond it', () => {
+        expect(w.nearSegment(0.2, 0.1, 0.2, 0.3, 0.1, 0.2, 0.11)).toBe(true);
+        expect(w.nearSegment(0.2, 0.1, 0.2, 0.3, 0.1, 0.2, 0.09)).toBe(false);
+        // the near point between the ends: both ends 0.5 up, the middle crosses the plane
+        expect(w.nearSegment(0.2, 0.5, 0.2, 0.2, -0.5, 0.2, 0.01)).toBe(true);
+        // beside the triangle's edge: closest at 0.1 from its corner
+        expect(w.nearSegment(-0.1, 0, -0.5, -0.1, 0, 0.5, 0.11)).toBe(true);
+        expect(w.nearSegment(-0.1, 0, -0.5, -0.1, 0, 0.5, 0.09)).toBe(false);
+        // a single point (both ends equal)
+        expect(w.nearSegment(0.2, 0.05, 0.2, 0.2, 0.05, 0.2, 0.06)).toBe(true);
+        expect(w.nearSegment(2, 0.05, 2, 2, 0.05, 2, 0.06)).toBe(false);
+    });
+});

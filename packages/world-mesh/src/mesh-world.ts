@@ -233,6 +233,45 @@ export class MeshContactWorld implements ContactWorld {
         return m;
     }
 
+    /**
+     * ContactWorld.nearSegment: is any triangle within r of the segment A-B (distance r included)? A sphere of radius r
+     * at A that touches a triangle, or one moved from A to B that would touch it on the way (the sweep's own exact
+     * test), says yes: together they cover every point of the segment. Capsule colliders ask it once per capsule
+     * before asking about the capsule's spheres.
+     */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        const cl = this.cl;
+        const hit = this.hit;
+        const tris = this.tris;
+        const dx = bx - ax, dy = by - ay, dz = bz - az;
+        const lo0 = (ax < bx ? ax : bx) - r, lo1 = (ay < by ? ay : by) - r, lo2 = (az < bz ? az : bz) - r;
+        const hi0 = (ax > bx ? ax : bx) + r, hi1 = (ay > by ? ay : by) + r, hi2 = (az > bz ? az : bz) + r;
+        const order = this.bvh.order;
+        let sp = this.visitStart();
+        while (sp > 0) {
+            const node = this.stack[--sp];
+            if (!this.overlapsBox(node, lo0, lo1, lo2, hi0, hi1, hi2)) continue;
+            const l = this.bvh.left[node];
+            if (l >= 0) {
+                this.stack[sp++] = l + 1;
+                this.stack[sp++] = l;
+                continue;
+            }
+            const f = this.bvh.first[node], e = f + this.bvh.count[node];
+            for (let j = f; j < e; j++) {
+                const k = order[j];
+                // both ends further than r from the triangle's plane, on the same side: the whole segment is
+                const o = k * TRI_STRIDE, nx = tris[o + 9], ny = tris[o + 10], nz = tris[o + 11], pd = tris[o + 12];
+                const sa = nx * ax + ny * ay + nz * az - pd, sb = nx * bx + ny * by + nz * bz - pd;
+                if ((sa > r && sb > r) || (sa < -r && sb < -r)) continue;
+                closest(tris, k, ax, ay, az, cl);
+                if (cl.dist <= r) return true;
+                if (sweepTriangle(tris, k, ax, ay, az, dx, dy, dz, r, hit) >= 0) return true;
+            }
+        }
+        return false;
+    }
+
     /** Same as pushOut; the name the bot's planner (sim-core/bot PlanCollision) uses. */
     querySphere(x: number, y: number, z: number, r: number, out: Vec3): boolean {
         return this.pushOut(x, y, z, r, out);

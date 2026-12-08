@@ -11,6 +11,8 @@ Versions follow `SIM_CORE_VERSION` in `src/index.ts`. It changes whenever a chan
   clearance, checked `LENS_SPARE` inside the collider). Presets without the fields compile and fly bit for bit as
   before. Preset `redone-6s` now has them, from a CAD model of the quad (docs/notes/physics.md §2x); saved flights embed
   their preset. Tests: `test/redone-preset.test.ts`, `packages/world-mesh/test/capsule-collider.test.ts`.
+  Optional `ContactWorld.nearSegment` (MeshContactWorld, PlatformContact and CourseWorld have it): a capsule gate after
+  the chain balls, exact, about 3x cheaper at rest in the test room. Worlds without it are gated as before.
 
 - Preset `redone-6s`: drag from tracked flights of the quad (docs/notes/physics.md §2w): `cda_horizontal_cm2` 88,
   `cda_vertical_cm2` 189, `cda_vertical_inflow_cm2` 66, `rotor_drag_per_s` 0.229 (0.44 x the estimates it had).
