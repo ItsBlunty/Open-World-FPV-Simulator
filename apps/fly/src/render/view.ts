@@ -6,15 +6,17 @@
 
 import * as THREE from 'three/webgpu';
 import { S } from '@owfpv/sim-core';
+import type { CameraLens } from '@owfpv/sim-core';
 import { FULL_KIT } from './kit';
 import type { Kit } from './kit';
 
 const X = new THREE.Vector3(1, 0, 0);
 /**
- * Near clipping distance, m. The FPV camera sits at the body's centre, and the body sphere keeps that 45 mm (Nazgul)
- * from any surface; the near plane's corners at 120 deg FOV reach about 2.1 x this from the lens, so 1 cm never cuts
- * into a surface the quad rests against. At 5 cm it did: a quad lying on a wall or the ground showed the sky through
- * it (owner, 2026-10-17). Depth precision out to the far plane comes from the reversed depth buffer (main.ts).
+ * Near clipping distance, m, for a preset without a camera position (camera_pos_mm). The FPV camera then sits at the
+ * body's centre, and the body sphere keeps that 45 mm (Nazgul) from any surface; the near plane's corners at 120 deg FOV
+ * reach about 2.1 x this from the lens, so 1 cm never cuts into a surface the quad rests against. At 5 cm it did: a quad
+ * lying on a wall or the ground showed the sky through it (owner, 2026-10-17). Depth precision out to the far plane comes
+ * from the reversed depth buffer (main.ts). A preset with a camera position brings its own clearance (CameraLens.clear).
  */
 export const CAMERA_NEAR = 0.01;
 
@@ -37,6 +39,9 @@ export class CraftView {
     private readonly tilt = new THREE.Quaternion();
     private readonly chasePos = new THREE.Vector3();
     private chaseInit = false;
+    /** where the preset puts the FPV camera (sim-core CameraLens); null: the body's centre, CAMERA_NEAR */
+    private mount: CameraLens | null = null;
+    private readonly mountAt = new THREE.Vector3();
 
     constructor(kit: Kit = FULL_KIT) {
         this.camera = new THREE.PerspectiveCamera(90, 16 / 9, CAMERA_NEAR, kit.lowSpec ? kit.fog.far + 10 : FULL_FAR);
@@ -50,8 +55,25 @@ export class CraftView {
 
     updateFov(): void {
         // the chase camera is a normal lens; the FPV one is the pilot's camera
-        this.camera.fov = this.mode === 'fpv' ? verticalFov(this.fovDeg, this.camera.aspect) : 60;
-        this.camera.updateProjectionMatrix();
+        const cam = this.camera;
+        cam.fov = this.mode === 'fpv' ? verticalFov(this.fovDeg, cam.aspect) : 60;
+        if (this.mode === 'fpv' && this.mount) {
+            // nothing reaches nearer the lens than `clear`: the near plane's furthest corner sits at that distance
+            const ty = Math.tan((cam.fov * Math.PI) / 360);
+            cam.near = this.mount.clear / Math.hypot(1, ty * cam.aspect, ty);
+        } else cam.near = CAMERA_NEAR;
+        cam.updateProjectionMatrix();
+    }
+
+    /** Put the FPV camera where the preset says (SimParams.cameraLens), or at the body's centre for null. */
+    setMount(m: CameraLens | null): void {
+        this.mount = m;
+        this.updateFov();
+    }
+
+    /** How near a surface can come to the FPV lens, m (the fisheye's faces cut their near planes from it) */
+    get lensClear(): number {
+        return this.mount ? this.mount.clear : CAMERA_NEAR;
     }
 
     setMode(m: 'fpv' | 'chase'): void {
@@ -70,6 +92,7 @@ export class CraftView {
         if (this.mode === 'fpv') {
             this.tilt.setFromAxisAngle(X, (this.uptiltDeg * Math.PI) / 180);
             cam.position.copy(this.craft.position);
+            if (this.mount) cam.position.add(this.mountAt.fromArray(this.mount.pos).applyQuaternion(this.q));
             cam.quaternion.copy(this.q).multiply(this.tilt);
             return;
         }

@@ -298,6 +298,27 @@ export class Sim {
     private rs: Float64Array;
     private pad: Float64Array;
     private nS: number;
+    /**
+     * A capsule collider's chains (SimParams.sphereGroups): how many, their body-frame centres (3 each) and radii, their
+     * centres at the start and end of the tick, and one-ball views of those for the gate sweeps; the spheres of the
+     * chains whose gate sweep hits, gathered for the sweep that counts. 0 groups: no gates (the duct presets, unchanged).
+     */
+    private nG = 0;
+    private gl = new Float64Array(0);
+    private gr = new Float64Array(0);
+    private gc0: Float64Array[] = [];
+    private gc1: Float64Array[] = [];
+    private grs: Float64Array[] = [];
+    private gpad = new Float64Array(1);
+    private bc0 = new Float64Array(3);
+    private bc1 = new Float64Array(3);
+    private brs = new Float64Array(1);
+    private kc0 = new Float64Array(0);
+    private kc1 = new Float64Array(0);
+    private krs = new Float64Array(0);
+    private kpad = new Float64Array(0);
+    /** does any sphere stand for a prop (SimParams.sphereMotor)? */
+    private hasProps: boolean;
     private cout: ContactOut = { sphere: -1, nx: 0, ny: 0, nz: 0 };
     private push = { x: 0, y: 0, z: 0 };
     /** contact solver scratch: CN slots per contact, one sphere's world.contacts answer and surface velocities, the rotation of the pose */
@@ -367,6 +388,29 @@ export class Sim {
         for (let i = 0; i < this.nS; i++) {
             this.rr[i] = p.spheres[i * 4 + 3];
             this.rs[i] = this.rr[i] - SWEEP_SHRINK;
+        }
+        this.hasProps = p.sphereMotor.some((m) => m >= 0);
+        const G = p.sphereGroups;
+        if (G) {
+            const nG = (this.nG = G.length / 6);
+            this.gl = new Float64Array(nG * 3);
+            this.gr = new Float64Array(nG);
+            const c0 = new Float64Array(nG * 3), c1 = new Float64Array(nG * 3), rs = new Float64Array(nG);
+            for (let g = 0; g < nG; g++) {
+                this.gl[g * 3] = G[g * 6 + 2]; this.gl[g * 3 + 1] = G[g * 6 + 3]; this.gl[g * 3 + 2] = G[g * 6 + 4];
+                this.gr[g] = G[g * 6 + 5];
+                rs[g] = G[g * 6 + 5] - SWEEP_SHRINK;
+                this.gc0.push(c0.subarray(g * 3, g * 3 + 3));
+                this.gc1.push(c1.subarray(g * 3, g * 3 + 3));
+                this.grs.push(rs.subarray(g, g + 1));
+            }
+            this.gc0.push(c0); // the whole arrays, last (spherePoses fills them)
+            this.gc1.push(c1);
+            this.brs[0] = p.boundRadius - SWEEP_SHRINK;
+            this.kc0 = new Float64Array(this.nS * 3);
+            this.kc1 = new Float64Array(this.nS * 3);
+            this.krs = new Float64Array(this.nS);
+            this.kpad = new Float64Array(this.nS);
         }
         const rc = p.rates;
         this.maxR = setpointRate(rc.type, 1, rc.roll, rc.rateLimit, rc.quickRcExpo === true);
@@ -1114,21 +1158,35 @@ export class Sim {
         const v = this.cv;
         const R = this.rot;
         let m = 0;
-        for (let i = 0; i < this.nS; i++) {
-            const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2], ri = this.rr[i];
-            const ox = R[0] * lx + R[1] * ly + R[2] * lz, oy = R[3] * lx + R[4] * ly + R[5] * lz, oz = R[6] * lx + R[7] * ly + R[8] * lz;
-            v.fill(0);
-            const k = world.contacts(px + ox, py + oy, pz + oz, ri + SPEC_MARGIN, q, MAX_PER_SPHERE, v);
-            for (let j = 0; j < k; j++) {
-                const nx = q[j * 4], ny = q[j * 4 + 1], nz = q[j * 4 + 2];
-                const o = m * CN;
-                // the contact point: the sphere's surface point facing the surface
-                c[o] = ox - nx * ri; c[o + 1] = oy - ny * ri; c[o + 2] = oz - nz * ri;
-                c[o + 3] = nx; c[o + 4] = ny; c[o + 5] = nz;
-                c[o + 20] = q[j * 4 + 3] - ri;
-                c[o + 21] = i;
-                c[o + 22] = v[j * 3]; c[o + 23] = v[j * 3 + 1]; c[o + 24] = v[j * 3 + 2];
-                m++;
+        const G = this.p.sphereGroups;
+        // a capsule collider asks about its chains only within the bounding ball, and about a chain's spheres only
+        // when the chain's own ball has something near: a surface within reach of a sphere is within reach of both
+        if (G && world.contacts(px, py, pz, this.p.boundRadius + SPEC_MARGIN, q, 1, v) === 0) return 0;
+        const nG = G ? this.nG : 1;
+        for (let g = 0; g < nG; g++) {
+            let i0 = 0, i1 = this.nS;
+            if (G) {
+                const lx = this.gl[g * 3], ly = this.gl[g * 3 + 1], lz = this.gl[g * 3 + 2];
+                const gx = px + R[0] * lx + R[1] * ly + R[2] * lz, gy = py + R[3] * lx + R[4] * ly + R[5] * lz, gz = pz + R[6] * lx + R[7] * ly + R[8] * lz;
+                if (world.contacts(gx, gy, gz, this.gr[g] + SPEC_MARGIN, q, 1, v) === 0) continue;
+                i0 = G[g * 6]; i1 = i0 + G[g * 6 + 1];
+            }
+            for (let i = i0; i < i1; i++) {
+                const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2], ri = this.rr[i];
+                const ox = R[0] * lx + R[1] * ly + R[2] * lz, oy = R[3] * lx + R[4] * ly + R[5] * lz, oz = R[6] * lx + R[7] * ly + R[8] * lz;
+                v.fill(0);
+                const k = world.contacts(px + ox, py + oy, pz + oz, ri + SPEC_MARGIN, q, MAX_PER_SPHERE, v);
+                for (let j = 0; j < k; j++) {
+                    const nx = q[j * 4], ny = q[j * 4 + 1], nz = q[j * 4 + 2];
+                    const o = m * CN;
+                    // the contact point: the sphere's surface point facing the surface
+                    c[o] = ox - nx * ri; c[o + 1] = oy - ny * ri; c[o + 2] = oz - nz * ri;
+                    c[o + 3] = nx; c[o + 4] = ny; c[o + 5] = nz;
+                    c[o + 20] = q[j * 4 + 3] - ri;
+                    c[o + 21] = i;
+                    c[o + 22] = v[j * 3]; c[o + 23] = v[j * 3 + 1]; c[o + 24] = v[j * 3 + 2];
+                    m++;
+                }
             }
         }
         return m;
@@ -1225,7 +1283,8 @@ export class Sim {
 
     /**
      * this.strike from the m contacts gathered at the start of the tick: each prop's thrust share after prop strikes
-     * (STRIKE_COS_HI). Only the duct spheres (0-3, the motors' order) are props; a preset without them has no strikes.
+     * (STRIKE_COS_HI). Only the spheres SimParams.sphereMotor names are props (the duct spheres 0-3, or a capsule
+     * collider's prop discs); a preset without them has no strikes.
      * Exactly 1 for a prop with nothing near, so free flight is unchanged bit for bit. A reversed prop (turtle mode)
      * draws its air from below, so for it the surfaces under the body block the intake.
      */
@@ -1234,14 +1293,15 @@ export class Sim {
         st[0] = st[1] = st[2] = st[3] = 1;
         const br = this.brake;
         br[0] = br[1] = br[2] = br[3] = 0;
-        if (this.nS < 5) return;
+        if (!this.hasProps) return;
+        const sm = this.p.sphereMotor;
         const c = this.cn;
         const R = this.rot;
         const ux = R[1], uy = R[4], uz = R[7];
         for (let j = 0; j < m; j++) {
             const o = j * CN;
-            const i = c[o + 21];
-            if (i > 3) continue;
+            const i = sm[c[o + 21]];
+            if (i < 0) continue;
             // how far the surface is over the intake: the normal points from the surface to the prop, so against the
             // side the thrust points to (up, or down for a reversed prop)
             const along = (c[o + 3] * ux + c[o + 4] * uy + c[o + 5] * uz) * this.motorDir[i];
@@ -1285,7 +1345,9 @@ export class Sim {
             const d = Math.sqrt(lx * lx + ly * ly + lz * lz);
             this.pad[i] = (d * dth * dth) / 8 + 1e-9;
         }
-        const t = world.sweep(this.c0, this.c1, this.rs, this.pad, n, this.cout);
+        const t = this.p.sphereGroups
+            ? this.gatedSweep(world, px0, py0, pz0, q0w, q0x, q0y, q0z, dth)
+            : world.sweep(this.c0, this.c1, this.rs, this.pad, n, this.cout);
         if (t < 0) return;
         if (t === 0) {
             // already more than SWEEP_SHRINK inside at the start (a respawn into something, a squeeze): pushClear moves it out
@@ -1316,6 +1378,41 @@ export class Sim {
     }
 
     /**
+     * sweepImpact's sweep for a capsule collider: the bounding ball first (free: the whole move is), then each chain's
+     * ball, then the spheres of the chains whose ball meets something. A sphere's path is within its chain's ball's
+     * path, and that within the bounding ball's, at every fraction of the tick (the sweep blends the start and end
+     * poses linearly, which shrinks body-frame distances, never stretches them), so the earliest touch is the same as
+     * sweeping every sphere.
+     */
+    private gatedSweep(world: ContactWorld, px0: number, py0: number, pz0: number, q0w: number, q0x: number, q0y: number, q0z: number, dth: number): number {
+        const s = this.s;
+        const p = this.p;
+        const G = p.sphereGroups!;
+        const chord = (dth * dth) / 8;
+        this.bc0[0] = px0; this.bc0[1] = py0; this.bc0[2] = pz0;
+        this.bc1[0] = s[S.px]; this.bc1[1] = s[S.py]; this.bc1[2] = s[S.pz];
+        this.gpad[0] = p.boundRadius * chord + 1e-9;
+        if (world.sweep(this.bc0, this.bc1, this.brs, this.gpad, 1, this.cout) < 0) return -1;
+        const nG = this.nG;
+        spherePoses(this.gl, nG, px0, py0, pz0, q0w, q0x, q0y, q0z, this.gc0[nG], 3);
+        spherePoses(this.gl, nG, s[S.px], s[S.py], s[S.pz], s[S.qw], s[S.qx], s[S.qy], s[S.qz], this.gc1[nG], 3);
+        let k = 0;
+        for (let g = 0; g < nG; g++) {
+            const gl = this.gl;
+            this.gpad[0] = (Math.sqrt(gl[g * 3] * gl[g * 3] + gl[g * 3 + 1] * gl[g * 3 + 1] + gl[g * 3 + 2] * gl[g * 3 + 2]) + this.gr[g]) * chord + 1e-9;
+            if (world.sweep(this.gc0[g], this.gc1[g], this.grs[g], this.gpad, 1, this.cout) < 0) continue;
+            const i1 = G[g * 6] + G[g * 6 + 1];
+            for (let i = G[g * 6]; i < i1; i++, k++) {
+                this.kc0[k * 3] = this.c0[i * 3]; this.kc0[k * 3 + 1] = this.c0[i * 3 + 1]; this.kc0[k * 3 + 2] = this.c0[i * 3 + 2];
+                this.kc1[k * 3] = this.c1[i * 3]; this.kc1[k * 3 + 1] = this.c1[i * 3 + 1]; this.kc1[k * 3 + 2] = this.c1[i * 3 + 2];
+                this.krs[k] = this.rs[i];
+                this.kpad[k] = this.pad[i];
+            }
+        }
+        return k > 0 ? world.sweep(this.kc0, this.kc1, this.krs, this.kpad, k, this.cout) : -1;
+    }
+
+    /**
      * What penetration is left (rotation within the tick, the last fraction of a millimetre of a fast impact, a respawn
      * into something) is undone by moving the body out along each sphere's push-out, without touching its velocity:
      * the solver already stopped the approach, and a push through the velocity would add a bounce.
@@ -1326,16 +1423,31 @@ export class Sim {
         const R = this.rot;
         setRot(R, s[S.qw], s[S.qx], s[S.qy], s[S.qz]);
         const u = this.push;
+        const G = this.p.sphereGroups;
+        const nG = G ? this.nG : 1;
         for (let it = 0; it < PUSH_PASSES; it++) {
             let moved = false;
-            for (let i = 0; i < this.nS; i++) {
-                const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2];
-                const cx = s[S.px] + R[0] * lx + R[1] * ly + R[2] * lz;
-                const cy = s[S.py] + R[3] * lx + R[4] * ly + R[5] * lz;
-                const cz = s[S.pz] + R[6] * lx + R[7] * ly + R[8] * lz;
-                if (!world.pushOut(cx, cy, cz, this.rr[i], u)) continue;
-                s[S.px] += u.x; s[S.py] += u.y; s[S.pz] += u.z;
-                moved = true;
+            // a capsule collider: the bounding ball, then each chain's ball, gate the spheres (gatherContacts)
+            if (G && !world.pushOut(s[S.px], s[S.py], s[S.pz], this.p.boundRadius, u)) break;
+            for (let g = 0; g < nG; g++) {
+                let i0 = 0, i1 = this.nS;
+                if (G) {
+                    const lx = this.gl[g * 3], ly = this.gl[g * 3 + 1], lz = this.gl[g * 3 + 2];
+                    const gx = s[S.px] + R[0] * lx + R[1] * ly + R[2] * lz;
+                    const gy = s[S.py] + R[3] * lx + R[4] * ly + R[5] * lz;
+                    const gz = s[S.pz] + R[6] * lx + R[7] * ly + R[8] * lz;
+                    if (!world.pushOut(gx, gy, gz, this.gr[g], u)) continue;
+                    i0 = G[g * 6]; i1 = i0 + G[g * 6 + 1];
+                }
+                for (let i = i0; i < i1; i++) {
+                    const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2];
+                    const cx = s[S.px] + R[0] * lx + R[1] * ly + R[2] * lz;
+                    const cy = s[S.py] + R[3] * lx + R[4] * ly + R[5] * lz;
+                    const cz = s[S.pz] + R[6] * lx + R[7] * ly + R[8] * lz;
+                    if (!world.pushOut(cx, cy, cz, this.rr[i], u)) continue;
+                    s[S.px] += u.x; s[S.py] += u.y; s[S.pz] += u.z;
+                    moved = true;
+                }
             }
             if (!moved) break;
         }
@@ -1497,16 +1609,16 @@ function integrateQuat(s: Float64Array, wx: number, wy: number, wz: number): voi
     s[S.qw] = nw; s[S.qx] = nx; s[S.qy] = ny; s[S.qz] = nz;
 }
 
-/** World centres of the body spheres for pose (p, q). */
+/** World centres of the body spheres for pose (p, q); stride: numbers per sphere in sp (4: x, y, z, r; 3: x, y, z). */
 export function spherePoses(
     sp: Float64Array, n: number, px: number, py: number, pz: number,
-    qw: number, qx: number, qy: number, qz: number, out: Float64Array
+    qw: number, qx: number, qy: number, qz: number, out: Float64Array, stride = 4
 ): void {
     const r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
     const r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
     const r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
     for (let i = 0; i < n; i++) {
-        const lx = sp[i * 4], ly = sp[i * 4 + 1], lz = sp[i * 4 + 2];
+        const lx = sp[i * stride], ly = sp[i * stride + 1], lz = sp[i * stride + 2];
         out[i * 3] = px + r00 * lx + r01 * ly + r02 * lz;
         out[i * 3 + 1] = py + r10 * lx + r11 * ly + r12 * lz;
         out[i * 3 + 2] = pz + r20 * lx + r21 * ly + r22 * lz;

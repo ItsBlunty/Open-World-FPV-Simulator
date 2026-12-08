@@ -200,3 +200,49 @@ estimates; whether they are high for it too is open). Saved flights embed their 
 **Evidence:** `test/redone-preset.test.ts` (drag 0.44 x the old values; the 1 s coast, old and new); the H.1 preset test
 now holds a measured `rotor_drag_per_s` to its own min / max instead of the 0.3-1.5 range for estimates; 656 tests
 pass, typecheck clean. Contributed from an Unreal port of sim-core that has flown this drag since 2026-11-18.
+
+## 2x. The red one's collider and camera from its CAD model (2026-12-08): built, waiting for the owner to fly
+
+Until now the red one flew on the Nazgul's collider: four 45 mm duct spheres and a 45 mm body sphere, sized for a ducted
+cinewhoop. On an open-prop 5 inch that held the frame 29 mm above the ground (the body sphere reaches 45 mm below the
+centre, the real frame 16 mm), made it bump in gaps the real quad passes, and missed rails its props would strike. Its
+camera sat at the body's centre, 70 mm behind the real lens. Detail: `docs/evidence/2026-12-08-red-one-collider-camera/`.
+
+**Collider** (preset `collider_capsules_mm`, source `measured:cad`): 12 capsules fitted to a CAD model of the quad: the
+two sides of the stack, the camera mount, the rear pod, two antennas, the two crossed arm plates and four motor guards.
+They cover 89 % of the frame's surface, and nothing left out is deeper than 8 mm (screw heads, corners). The CAD motor
+spacing is within 2 mm of the preset's. **Props** (`collider_prop_discs_mm`, estimate): each prop disc as two crossed
+capsules of radius 10 mm in the prop's plane, 22 mm above its motor seat, reaching the prop tips. Their contacts are prop
+strikes on that motor, as the duct spheres' were. When `collider_capsules_mm` is present the duct and body fields are
+not read.
+
+**Engine** (presets without these fields compile and fly bit for bit as before):
+- ContactWorld knows only spheres, so each capsule compiles into a chain of spheres spaced so the surface between two
+  neighbours dips at most 1.5 mm (`CAPSULE_DIP`): 192 spheres in 20 chains for the red one.
+- `SimParams.sphereGroups`: each chain's spheres and the ball holding them. Contacts, the fast-impact sweep and
+  `pushClear` test the bounding ball (`boundRadius`, 171 mm) first, then each chain's ball, then the spheres of the chains
+  that meet something. Exact: the same flight with and without the gates gives bit-identical states (test).
+- `SimParams.sphereMotor`: each sphere's motor, or -1. Prop strikes read it instead of assuming spheres 0-3 are the ducts.
+- Cost (Node, one 1 ms tick, a 12-triangle test room): in the air 2.6 us (the Nazgul 7.4); resting on the floor
+  ~385 us (the Nazgul 14). At rest about 80 spheres of the bottom capsules are within the 5 mm contact margin of the
+  floor (18 touch it), and the sweep and `pushClear` query each of them every tick. A capsule query in ContactWorld would cut that; not done here, since it
+  changes the world interface.
+
+**Camera** (`camera_pos_mm`, `measured:cad`; `SimParams.cameraLens`): the O4 Pro's lens, at (0, 13, -70.4) mm.
+`compileParams` refuses a lens that is not at least 2 mm (`LENS_SPARE`) inside the collider. `cameraLens.clear` is the
+nearest a surface can come to the lens: 4.9 mm here. The fly app puts the FPV camera there (`CraftView.setMount`), with
+the near plane at `clear / hypot(1, tan(h/2), tan(v/2))`, so even its corners cut nothing a surface can reach. The fisheye
+faces do the same. Presets without it keep the body's centre and `CAMERA_NEAR`. The chase camera and see-through are
+unchanged, and uptilt stays the pilot's setting (the CAD mount is 25 deg).
+
+**Effect:** the quad lands and rests 29 mm lower. The front and back props catch rails up to 135 mm out (the duct
+spheres reached 111 mm), and the frame fits gaps the five big spheres did not. The view is at the nose: nearer walls
+and the ground, and it swings 70 mm around the centre in flips. Saved flights embed their preset, so old red one
+flights still fly as they were flown. Replays take the camera position from the quad being flown now.
+
+**Evidence:** `test/redone-preset.test.ts` (chains cover every capsule to within `CAPSULE_DIP`, gates hold their spheres,
+the lens is inside, bad capsules and lenses refused, other presets unchanged, the old duct collider without the new
+fields) and `packages/world-mesh/test/capsule-collider.test.ts` (rests at 16 mm, where the duct spheres rested at 45 mm;
+props on two rails 13 cm out, which the duct spheres miss; gated and ungated bit-identical through a tumbling drop and
+an armed punch into a wall). 497 tests pass, typecheck clean. Contributed from an Unreal port of sim-core that flies this
+collider and camera.

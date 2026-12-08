@@ -122,10 +122,11 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
 - Nothing from the owner's list of 2026-10-24 left: all six built. Ask the owner what's next.
   Owner's quad measured from its blackbox log and built as a preset (2026-11-08): Settings > World and physics > Quad > Red one; squashed X, measured lag, thrust, inertia, yaw, sag, the owner's rates and PIDs. [physics §2v]
   Red one's drag from tracked flights (2026-12-07): body and rotor drag x 0.44 (median of 7 fitted shots); faster, longer coasting. [physics §2w]
+  Red one's collider and camera from its CAD model (2026-12-08): 12 capsules + crossed prop capsules (192 spheres, gated) instead of the Nazgul's duct spheres; FPV camera at the O4 Pro lens with a matching near plane. [physics §2x]
 
 ## Waiting for the owner
 
-0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? Drag is now 0.44x (coasts further, ~40 m/s top). [physics §2v, §2w]
+0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? Drag is now 0.44x (coasts further, ~40 m/s top). Now on a collider of its own frame with the camera at its lens: sits 29 mm lower, props catch rails, view at the nose. Gaps, wall taps, prop strikes and landings right? Also watch the frame rate while sitting on the ground (the sim costs more at rest). [physics §2v, §2w, §2x]
 1. **Report screen:** Esc > Settings > Help and about > Report or suggest, write a test report, Open on GitHub, look at the
    filled-in issue. Format right? Anything missing for replicating bugs? [feedback §0w]
 2. **Wall hits (sim-core/0.7.0):** fly into walls at speed, lean a prop on a wall, blip the bando ceiling. Bounce right?
