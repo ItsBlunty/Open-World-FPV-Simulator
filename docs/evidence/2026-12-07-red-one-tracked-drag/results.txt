@@ -1,0 +1,12 @@
+redone-6s in sim-core 0.7.0, old drag (Nazgul estimates: cda 200 / 430 / 150 cm^2, rotor drag 0.52 1/s)
+against new drag (x 0.44: 88 / 189 / 66 cm^2, 0.229 1/s). From a 1.5 s Angle-mode hover at 100 m, no wind.
+
+Full forward stick + full throttle (Angle, 60 deg limit, climbing), horizontal speed m/s at 1..15 s:
+BEFORE 30.5 33.8 33.9 33.7 33.6 33.4 33.2 33.0 32.9 32.7 32.5 32.4 32.2 32.0 31.9
+AFTER  32.6 38.6 39.6 39.7 39.6 39.5 39.3 39.1 38.9 38.8 38.6 38.4 38.2 38.1 37.9
+
+Coast: level Angle hover at hover throttle, given 20 m/s forward, horizontal speed m/s at 1..5 s:
+BEFORE  9.3  4.9  2.7  1.5  0.9
+AFTER  14.0 10.1  7.5  5.6  4.3
+
+Tests: pnpm test -> Test Files 73 passed (73), Tests 656 passed (656); pnpm typecheck clean.

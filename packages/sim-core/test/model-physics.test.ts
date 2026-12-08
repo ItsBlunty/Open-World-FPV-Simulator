@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { Sim, attitude, hoverSolve, invertRate, maxRate, setpointRate, throttleCurve, itermGain } from '../src/index';
 import type { ParamOverrides, SimParams } from '../src/index';
-import { PRESET_IDS, S, params, hovering, rate } from './model-helpers';
+import { PRESET_IDS, S, params, preset, hovering, rate } from './model-helpers';
 
 const pro = (o: ParamOverrides = {}) => params('pavo20pro-3s', o);
 
@@ -231,8 +231,15 @@ describe('H.1 preset data (Pavo20 Pro 3S / Pro II 3S)', () => {
     it('every preset has the two new fields, labelled estimate, inside their own min/max', () => {
         for (const id of PRESET_IDS) {
             const p = params(id);
-            expect(p.ductDrag).toBeGreaterThan(0.3);
-            expect(p.ductDrag).toBeLessThan(1.5);
+            const f = preset(id).fields.rotor_drag_per_s;
+            if (String(f.source).startsWith('measured:')) {
+                // measured (redone-6s: tracked flights, physics.md §2w): inside the field's own min/max
+                expect(p.ductDrag).toBeGreaterThanOrEqual(f.min!);
+                expect(p.ductDrag).toBeLessThanOrEqual(f.max!);
+            } else {
+                expect(p.ductDrag).toBeGreaterThan(0.3);
+                expect(p.ductDrag).toBeLessThan(1.5);
+            }
             expect(p.rotorInertia).toBeGreaterThan(0);
         }
     });
