@@ -4,7 +4,7 @@
 // in Firefox and chose the page (2026-10-18). URL options: ?selftest runs the determinism check, ?demo flies the
 // self-test's scripted sticks in real time (no radio needed; ?demo=tricks flies flips and rolls for the grader), ?webgl forces WebGL 2, ?spawn=<id> starts at a spawn
 // point, ?cam=chase starts in the chase view, ?noshadows turns the sun's shadows off (for slow GPUs, and to measure
-// what they cost), ?nomerge draws the level one mesh per material (as before 2026-10-25, to compare), ?lowspec turns low spec mode on for this visit (?lowspec=0 off), ?render=worker runs the engine in a worker.
+// what they cost), ?nomerge draws the level one mesh per material (as before 2026-10-25, to compare), ?facepasses draws the lens a pass per face (as before 2026-11-17, to compare), ?alltraffic draws the traffic the camera cannot see too (as before 2026-11-17), ?lowspec turns low spec mode on for this visit (?lowspec=0 off), ?render=worker runs the engine in a worker.
 
 import './style.css';
 import { S, autoDynIdleMinRpm, compileParams } from '@owfpv/sim-core';
@@ -29,6 +29,10 @@ import { HidSource } from './devices/hid';
 import { GamepadSource, gamepadKey, padClock } from './devices/gamepad';
 import { findSavedGamepad, findSavedHid } from './devices/reconnect';
 import { Hud } from './ui/hud';
+import { PerfOverlay } from './ui/perf-overlay';
+import { PerfLog, perfCsv, summarize, summaryLine } from './perf-log';
+import type { PerfVisit, RadioNow } from './perf-log';
+import { KEEP_VISITS, clearPerfVisits, listPerfVisits, putPerfVisit } from './perf-log-store';
 import { RadioSetup } from './ui/radio-setup';
 import { SettingsUi, closeButton } from './ui/settings-ui';
 import type { SettingsTab } from './ui/settings-ui';
@@ -312,6 +316,8 @@ function onEngine(e: MessageEvent<EngineMsg>): void {
         sound.frame(m.a);
     } else if (m.type === 'hud') {
         hudSnap = m.hud;
+        perf.take(m.hud.frameMs, m.hud.workMs, m.hud.frameN);
+        perfLog.take(m.hud.frameMs, m.hud.workMs, m.hud.frameN, sentPaused === false && !replayUi.open, performance.now() / 1000, radioNow());
         drawHud();
     } else if (m.type === 'error') {
         if (worker && !engineReady) return fallBack(m.message);
@@ -441,6 +447,50 @@ async function reconnect(): Promise<void> {
 // ---------------------------------------------------------------- screens
 
 const hud = new Hud();
+/** the frame graph (ui/perf-overlay.ts): F2, or Settings > Graphics */
+const perf = new PerfOverlay();
+hud.el.append(perf.el);
+perf.show(settings.perfGraph);
+
+/**
+ * The performance log (perf-log.ts; contributor, 2026-11-18: "Yes a log would be helpful"): what the frame graph and
+ * the bottom line show, once a second while flying, kept for every visit; Settings > Graphics downloads it.
+ */
+const perfLog = new PerfLog(Date.now(), []);
+function radioNow(): RadioNow | null {
+    if (!device) return null;
+    perfLog.seen(`${device.name} (${device.kind})`);
+    // the stick timing columns (age, gaps, clumping) come with the radio timing readout (branch firefox-radio-rate,
+    // devices/arrival.ts); until then the log has the report rate alone
+    return { kind: device.kind, hz: rate.hz, ageMs: null, p95Ms: null, maxMs: null, clumped: null };
+}
+/** what the page runs with, written into the log each time it is saved (the renderer is known only once it started) */
+function perfHeader(): [string, string][] {
+    const s = settings;
+    return [
+        ['build', `${__BUILD__.commit} (${__BUILD__.date})`],
+        ['browser', navigator.userAgent],
+        ['screen', `${innerWidth} x ${innerHeight} CSS px, ${devicePixelRatio}x`],
+        ['gpu', gpu() ?? 'unknown'],
+        ['renderer', `${backend}, ${engineWhere()}`],
+        ['graphics', `${graphicsName(graphicsNow)}; resolution ${Math.round(s.renderScale * 100)} %; shadows ${shadowsOn ? s.shadowReach : 'off'}; view ${s.viewDistance}; clouds ${s.clouds ? 'on' : 'off'}; lens ${s.lens} (${s.lensDrawing})`],
+        ['quad', quad.label],
+        ['world', mapId || 'not started'],
+        ['address', location.search || '(none)']
+    ];
+}
+let perfSaving = false;
+async function savePerfLog(): Promise<void> {
+    if (perfSaving || !perfLog.taken() || perfLog.visit.rows.length === 0) return;
+    perfSaving = true;
+    perfLog.visit.header = perfHeader();
+    await putPerfVisit(perfLog.visit);
+    perfSaving = false;
+}
+// every 20 s, and when the page is hidden or left (UI only: the log is not sim state)
+setInterval(() => void savePerfLog(), 20_000);
+addEventListener('pagehide', () => void savePerfLog());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void savePerfLog(); });
 const setup = new RadioSetup();
 const settingsUi = new SettingsUi();
 const collectionUi = new CollectionUi();
@@ -497,6 +547,7 @@ function openSettings(): void {
         onFlight: () => send({ type: 'settings', what: 'flight', settings: engineSettings() }),
         onTraffic: () => send({ type: 'settings', what: 'traffic', settings: engineSettings() }),
         onGraphics: () => send({ type: 'settings', what: 'graphics', settings: engineSettings() }),
+        onPerfGraph: () => perf.show(settings.perfGraph),
         onSound: () => sound.setLevels(soundLevels()),
         shadowsPending: () => settings.shadows !== shadowsOn && !params.has('noshadows') && !lowSpecOn,
         graphicsNow,
@@ -981,6 +1032,46 @@ function startPoint(): HTMLElement {
 let confirmData: 'defaults' | 'all' | null = null;
 
 /** Settings > Help and about: back to the default settings, or forget everything kept in this browser (owner, 2026-10-19). */
+/** Settings > Graphics: the kept performance logs, newest first, each to download as a CSV file. */
+function perfLogSection(): Child[] {
+    const list = h('div', { class: 'perf-logs' }, h('p', { class: 'muted' }, 'Reading…'));
+    const fill = async (): Promise<void> => {
+        await savePerfLog();
+        const visits = await listPerfVisits();
+        if (visits.length === 0) return clear(list, h('p', { class: 'muted' }, 'Nothing yet: a log starts once you have flown a second or two.'));
+        // deleting asks for a second click, as Settings' other erasing buttons do
+        const del = h('button', {
+            onclick: async () => {
+                if (del.textContent !== 'Click again to delete them') {
+                    del.textContent = 'Click again to delete them';
+                    del.className = 'danger';
+                    return;
+                }
+                await clearPerfVisits();
+                void fill();
+            }
+        }, 'Delete the logs');
+        clear(list, ...visits.map((v) => h('div', { class: 'row' },
+            h('span', {}, `${flightTitle(v.id)}${v.id === perfLog.visit.id ? ' (this visit)' : ''}: ${summaryLine(summarize(v))}`),
+            h('button', { onclick: () => downloadPerfLog(v) }, 'Download'))),
+        h('div', { class: 'row' }, del));
+    };
+    void fill();
+    return [
+        h('h2', {}, 'Performance log'),
+        h('p', { class: 'note' }, `While you fly, the frame rate and the radio's timing are written down once a second, the numbers of the frame graph and of the bottom line. The last ${KEEP_VISITS} visits are kept in this browser. A download is a CSV file for a spreadsheet or Python; its first lines say what the game ran with.`),
+        list
+    ];
+}
+
+function downloadPerfLog(v: PerfVisit): void {
+    const at = new Date(v.id);
+    const url = URL.createObjectURL(new Blob([perfCsv(v, at.toString())], { type: 'text/csv' }));
+    const a = h('a', { href: url, download: `owfpv-perf-${at.toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function dataSection(): Child[] {
     const button = (what: 'defaults' | 'all', label: string, sure: string, act: () => Promise<void> | void): HTMLElement =>
         h('button', {
@@ -1004,6 +1095,7 @@ function dataSection(): Child[] {
             button('all', 'Clear all data', 'Click again to erase everything', async () => {
                 clearStoredSettings();
                 await clearFlights();
+                await clearPerfVisits();
             }))
     ];
 }
@@ -1014,7 +1106,7 @@ const keyList = (rows: [string, string][], cls = 'keys'): HTMLElement =>
 function controlsSection(): Child[] {
     const keys = keyList;
     const rows: [string, string][] = profile || demo
-        ? [['Esc', 'menu'], ['R', 'back to the start point'], ['C', 'FPV / chase camera'], ['M', 'sound on / off']]
+        ? [['Esc', 'menu'], ['R', 'back to the start point'], ['C', 'FPV / chase camera'], ['M', 'sound on / off'], ['F2', 'frame graph on / off']]
         : [['Click', 'steer with the mouse'], ['W A S D', 'move'], ['Space or E', 'up'], ['Q', 'down'], ['Shift', 'faster'], ['R', 'back to the quad'], ['Esc', 'menu']];
     if (profile && !profile.arm) rows.push(['Space', 'arm / disarm (your radio has no arm switch set up)']);
     if (profile && !profile.turtle) rows.push(['T', 'turtle mode (your radio has no turtle switch set up)']);
@@ -1032,6 +1124,7 @@ function credits(): HTMLElement {
 function pageSections(tab: SettingsTab, where: 'top' | 'bottom'): Child[] {
     const hidOk = HidSource.supported();
     if (tab === 'graphics' && where === 'top') return [noGpuNotice(true)];
+    if (tab === 'graphics' && where === 'bottom') return perfLogSection();
     if (tab === 'radio') return where === 'top' ? [browserNotice(hidOk), ...controllerSection(hidOk)] : controlsSection();
     if (tab === 'about' && where === 'top') {
         return [
@@ -1178,6 +1271,13 @@ addEventListener('keydown', (e) => {
     }
     else if (e.code === 'KeyR' && (lookAround() || editorCamera())) send({ type: 'freecam', keys: [...held], dx: 0, dy: 0, enter: true });
     else if (e.code === 'KeyR') send({ type: 'reset' });
+    else if (e.code === 'F2') {
+        e.preventDefault();
+        settings.perfGraph = !settings.perfGraph;
+        saveSettings(settings);
+        perf.show(settings.perfGraph);
+        settingsUi.refresh();
+    }
     else if (e.code === 'KeyM') {
         settings.sound = !settings.sound;
         saveSettings(settings);

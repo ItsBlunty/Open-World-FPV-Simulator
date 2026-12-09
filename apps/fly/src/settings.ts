@@ -96,6 +96,8 @@ export interface Settings {
     viewDistance: ViewDistance;
     /** the clouds in full graphics (render/clouds.ts; owner, 2026-10-24). Applies live. */
     clouds: boolean;
+    /** the frame graph at the top right while flying (ui/perf-overlay.ts; contributor, 2026-11-17); F2 switches it */
+    perfGraph: boolean;
     /** render resolution as a share of the screen's (capped at 2 device pixels per CSS pixel, 1 in low spec mode) */
     renderScale: number;
     /**
@@ -155,6 +157,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
     shadowReach: 'near',
     viewDistance: 'near',
     clouds: true,
+    perfGraph: false,
     renderScale: 1,
     graphics: 'full',
     noGpuFrom: null,
@@ -226,6 +229,7 @@ export function loadSettings(): Settings {
     // saved before the setting (2026-10-24): the view the preset with these shadows has now, so Ultra and High stay themselves
     else out.viewDistance = out.shadowReach === 'ultra' ? 'farthest' : out.shadowReach === 'far' ? 'far' : 'near';
     if (typeof s.clouds === 'boolean') out.clouds = s.clouds;
+    if (typeof s.perfGraph === 'boolean') out.perfGraph = s.perfGraph;
     if (typeof s.renderScale === 'number' && s.renderScale >= 0.5 && s.renderScale <= 1) out.renderScale = s.renderScale;
     if (typeof s.sound === 'boolean') out.sound = s.sound;
     if (typeof s.soundLowLatency === 'boolean') out.soundLowLatency = s.soundLowLatency;

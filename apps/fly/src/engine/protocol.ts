@@ -157,6 +157,13 @@ export interface HudSnapshot {
     freeCam: boolean;
     /** the time trials: the pad being rested on, the countdown, the race */
     trial: TrialStatus;
+    /**
+     * the frames since the last snapshot, for the page's frame graph (ui/perf-overlay.ts): the first `frameN` of each
+     * frame's interval and of the engine's own work in it, ms
+     */
+    frameMs: Float32Array;
+    workMs: Float32Array;
+    frameN: number;
 }
 
 /** What the engine knows for a bug report (report.ts): where the flight is and how it is drawn. Read only. */

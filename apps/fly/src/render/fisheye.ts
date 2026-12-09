@@ -12,13 +12,19 @@
 // writes every object's data again; docs/notes/browsers-input-performance.md §2p). The face is 2-6x the screen's
 // pixels, so it has no multisampling (4x would take 200-600 MB): the squeezed edges are smoothed by the mipmaps and
 // anisotropic reads, the centre at one texel per pixel has no anti-aliasing.
+// One pass (contributor, 2026-11-17: the faces without walking the scene once per face): on WebGPU the exact lens draws
+// its faces side by side into one target with one Three.js ArrayCamera, a sub-camera per face. The scene is walked,
+// culled and its objects' data written once; each object is then drawn once per face it reaches, with only the face's
+// viewport and camera index changing (three r187: per-view culling, lighting and reversed depth for ArrayCamera). The
+// lens pass reads the same texels from the one target. Each face's own pass (as before) stays for the WebGL 2 backend,
+// for a layout wider than the GPU's largest texture, and for ?facepasses, to compare.
 // Rendering only: it reads the camera's pose and never touches sim state.
 
 import * as THREE from 'three/webgpu';
 import { DepthTexture, FloatType, SRGBColorSpace, ShaderMaterial, WebGLRenderTarget } from 'three';
 import { Fn, If, abs, cos, float, floor, int, ivec2, max, min, mix, screenUV, select, sin, sqrt, tan, texture, textureLoad, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { CAMERA_NEAR } from './view';
-import { FACES, LUT_N, SIDE_REACH, lensLayout } from './lens';
+import { FACES, LUT_N, SIDE_REACH, lensLayout, shareFaces } from './lens';
 import type { LensLayout, LensProfile } from './lens';
 
 type FloatNode = THREE.Node<'float'>;
@@ -48,6 +54,8 @@ export interface FisheyeOptions {
     far: number;
     /** face texels per screen pixel (default 1) */
     oversample?: number;
+    /** full graphics, exact lens: the widest target the faces may share to be drawn in one pass; 0 or absent: a pass each */
+    onePassMax?: number;
 }
 
 export class FisheyeView {
@@ -56,6 +64,14 @@ export class FisheyeView {
     private readonly cams: THREE.PerspectiveCamera[];
     private readonly faceQ: THREE.Quaternion[];
     private readonly rects = FACES.map(() => uniform(new THREE.Vector4(0, 1, 0, 1)));
+    /** one pass: the faces' shared target, their camera, and each face's place in the target (u0, v0, u size, v size) */
+    private readonly atlas: THREE.RenderTarget | null = null;
+    private readonly array: THREE.ArrayCamera | null = null;
+    private readonly places = FACES.map(() => uniform(new THREE.Vector4(0, 0, 1, 1)));
+    private readonly quadAtlas: THREE.QuadMesh | null = null;
+    private readonly onePassMax: number;
+    /** the faces are drawn in one pass now (false: the layout did not fit, or one pass is off) */
+    onePass = false;
     private readonly lut = new THREE.DataTexture(new Float32Array(LUT_N), LUT_N, 1, THREE.RedFormat, THREE.FloatType);
     private readonly scale = uniform(new THREE.Vector2(1, 1));
     private readonly half = uniform(new THREE.Vector2(0, 0));
@@ -79,6 +95,7 @@ export class FisheyeView {
     constructor(opts: FisheyeOptions) {
         this.single = opts.lowSpec || opts.wide === true;
         this.oversample = opts.oversample ?? 1;
+        this.onePassMax = this.single ? 0 : opts.onePassMax ?? 0;
         // 32-bit float depth: Three.js gives a render target 24-bit depth unless told, and reversed depth needs float to
         // reach far; with 24 bits, 5 cm park paths lost to the grass 400 m away through the lens (owner, 2026-10-25)
         const make = (size: number): THREE.RenderTarget => {
@@ -114,9 +131,23 @@ export class FisheyeView {
             this.pass.add(plane);
         } else {
             const mat = new THREE.MeshBasicNodeMaterial();
-            mat.colorNode = this.single ? this.wideShader() : this.shader();
+            mat.colorNode = this.single ? this.wideShader() : this.shader(null);
             this.quad = new THREE.QuadMesh(mat);
+            if (this.onePassMax > 0) {
+                this.atlas = make(1);
+                this.array = new THREE.ArrayCamera([]);
+                // an object is drawn only into the faces it reaches (three r187)
+                this.array.perCameraFrustumCulled = true;
+                const atlasMat = new THREE.MeshBasicNodeMaterial();
+                atlasMat.colorNode = this.shader(this.atlas.texture);
+                this.quadAtlas = new THREE.QuadMesh(atlasMat);
+            }
         }
+    }
+
+    /** how far from the lens's axis its picture reaches (its corner), rad; 0 without a lens */
+    get reachRad(): number {
+        return this.layout ? this.layout.lut[LUT_N - 1] : 0;
     }
 
     /** true when a lens is set: the FPV view goes through render() */
@@ -149,9 +180,20 @@ export class FisheyeView {
         if (this.passMat) this.passMat.uniforms.rMax.value = L.rMax;
         (this.lut.image.data as Float32Array).set(L.lut);
         this.lut.needsUpdate = true;
+        // one pass: the faces side by side from the target's top left, when they fit
+        const one = this.atlas ? shareFaces(L.faces, this.onePassMax) : null;
+        this.onePass = one !== null;
+        if (this.atlas) this.atlas.setSize(one?.width ?? 1, one?.height ?? 1);
+        const shared: THREE.PerspectiveCamera[] = [];
         L.faces.forEach((F, i) => {
             const used = F.width > 0;
-            this.targets[i].setSize(used ? F.width : 1, used ? F.height : 1);
+            const own = used && !this.onePass;
+            this.targets[i].setSize(own ? F.width : 1, own ? F.height : 1);
+            if (used && one) {
+                (this.cams[i] as THREE.PerspectiveCamera & { viewport?: THREE.Vector4 }).viewport = new THREE.Vector4(one.left[i], 0, F.width, F.height);
+                this.places[i].value.set(one.left[i] / one.width, 0, F.width / one.width, F.height / one.height);
+                shared.push(this.cams[i]);
+            }
             this.rects[i].value.set(F.x0, F.x1, F.y0, F.y1);
             if (!used) return;
             // a square frustum reaching the crop's furthest edge, cut down to the crop
@@ -165,6 +207,15 @@ export class FisheyeView {
             c.setViewOffset(2 * t, 2 * t, F.x0 + t, t - F.y1, F.x1 - F.x0, F.y1 - F.y0);
             c.updateProjectionMatrix();
         });
+        if (this.array) {
+            this.array.cameras = shared;
+            // its own view only orders what is drawn: wide enough to hold every face's objects in front of it
+            this.array.fov = 150;
+            this.array.aspect = 1;
+            this.array.near = CAMERA_NEAR;
+            this.array.far = this.cams[0].far;
+            this.array.updateProjectionMatrix();
+        }
     }
 
     /**
@@ -174,6 +225,23 @@ export class FisheyeView {
     render(renderer: Drawer, scene: THREE.Scene, cam: THREE.Camera, shadow: THREE.LightShadow | null): void {
         const L = this.layout;
         if (!L) return;
+        if (this.onePass && this.array && this.atlas) {
+            for (let i = 0; i < FACES.length; i++) {
+                if (L.faces[i].width === 0) continue;
+                const c = this.cams[i];
+                c.position.copy(cam.position);
+                c.quaternion.copy(cam.quaternion).multiply(this.faceQ[i]);
+                c.updateMatrixWorld();
+            }
+            this.array.position.copy(cam.position);
+            this.array.quaternion.copy(cam.quaternion);
+            this.array.updateMatrixWorld();
+            renderer.setRenderTarget(this.atlas);
+            renderer.render(scene, this.array);
+            renderer.setRenderTarget(null);
+            this.quadAtlas!.render(renderer as THREE.WebGPURenderer);
+            return;
+        }
         const auto = shadow?.autoUpdate ?? false;
         let first = true;
         for (let i = 0; i < FACES.length; i++) {
@@ -196,13 +264,20 @@ export class FisheyeView {
     dispose(): void {
         for (const t of this.targets) t.dispose();
         this.warmTarget.dispose();
+        this.atlas?.dispose();
         this.lut.dispose();
         (this.quad?.material as THREE.Material | undefined)?.dispose();
+        (this.quadAtlas?.material as THREE.Material | undefined)?.dispose();
         this.passMat?.dispose();
     }
 
     /** Build the face and lens-pass pipelines before the first frame (engine.ts warmUp), lens or not. */
     warmUp(renderer: Drawer, scene: THREE.Scene, cam: THREE.Camera): void {
+        // one pass builds its own pipelines (the camera is an array of this many views): drawn as it will be flown
+        if (this.onePass) {
+            this.render(renderer, scene, cam, null);
+            return;
+        }
         renderer.setRenderTarget(this.warmTarget);
         renderer.render(scene, cam);
         renderer.setRenderTarget(null);
@@ -214,10 +289,14 @@ export class FisheyeView {
         else this.quad!.render(renderer as THREE.WebGPURenderer);
     }
 
-    /** Screen pixel -> lens ray -> its face (lens.ts faceOf / onFace, the same rules) -> that face's colour. */
-    private shader(): THREE.Node<'vec4'> {
+    /**
+     * Screen pixel -> lens ray -> its face (lens.ts faceOf / onFace, the same rules) -> that face's colour, from the face's
+     * own target or, one pass, from its place in the shared `atlas`.
+     */
+    private shader(atlas: THREE.Texture | null): THREE.Node<'vec4'> {
         const tex = this.targets.map((t) => t.texture);
         const rects = this.rects;
+        const places = this.places;
         return Fn(() => {
             const x = screenUV.x.sub(0.5).mul(this.scale.x);
             const y = float(0.5).sub(screenUV.y).mul(this.scale.y);
@@ -239,7 +318,12 @@ export class FisheyeView {
                     const R = rects[i];
                     // a render target's v runs down from its top row (checked in Chrome on WebGPU)
                     const uv = vec2(a.sub(R.x).div(R.y.sub(R.x)), R.w.sub(b).div(R.w.sub(R.z)));
-                    out.assign(texture(tex[i], uv).level(float(0)));
+                    if (atlas) {
+                        const P = places[i];
+                        out.assign(texture(atlas, vec2(P.x.add(uv.x.mul(P.z)), P.y.add(uv.y.mul(P.w)))).level(float(0)));
+                    } else {
+                        out.assign(texture(tex[i], uv).level(float(0)));
+                    }
                 };
                 If(ay.greaterThan(max(ax, az).mul(SIDE_REACH)), () => {
                     If(d.y.greaterThan(0), () => read(4, d.x.div(d.y), d.z.div(d.y)))

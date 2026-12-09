@@ -7,6 +7,8 @@
 // windows, roofs and riders are drawn only. Drawing never feeds back into the sim.
 
 import * as THREE from 'three/webgpu';
+import { outOfView } from './view-cone';
+import type { ViewCone } from './view-cone';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PERSON } from '@owfpv/traffic';
@@ -44,6 +46,12 @@ const trailerColour = (look: number): number => TRAILER_COLOURS[(look >>> 20) % 
 const DARK_GLASS = 0x1f2c38;
 /** Low spec mode: movers further than this from the camera are not drawn, m (a car there is a few pixels across). */
 const LOW_SPEC_REACH = 250;
+/**
+ * A mover is drawn while a ball of this radius round it reaches into the camera's view (view-cone.ts): the longest
+ * vehicle with its trailer from its middle (a semi: ~11 m) and its shadow beyond (4 m tall under a 30 deg sun: 7 m),
+ * with room to spare. So nothing that shows, or whose shadow shows, is left out.
+ */
+const KEEP_M = 25;
 /** A person's stride: one full swing of the legs per this many metres walked. */
 const STRIDE = 1.2;
 const HIP = 0.42;
@@ -125,6 +133,22 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, n: number, sh
 }
 
 /** One part of a toy: a geometry placed in the mover's frame (x ahead, y up, z to the right). */
+/**
+ * `n` instances of `mesh` are drawn this frame, packed at its start: only their places and colours go to the GPU, and a
+ * mesh with none is not drawn at all (no draw, no buffer sent, in any pass).
+ */
+function drawn(mesh: THREE.InstancedMesh, n: number): void {
+    mesh.count = n;
+    mesh.visible = n > 0;
+    if (n === 0) return;
+    for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+        if (!a) continue;
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, n * a.itemSize);
+        a.needsUpdate = true;
+    }
+}
+
 function part(geo: THREE.BufferGeometry, x: number, y: number, z: number): THREE.BufferGeometry {
     return geo.translate(x, y, z);
 }
@@ -139,7 +163,7 @@ export class TrafficView {
     private capped: number[] = [];
     /** distance each mover has gone (wheels and legs), and its place last frame */
     private dist = new Float64Array(0);
-    /** per mover: past LOW_SPEC_REACH from the camera this frame (low spec only) */
+    /** per mover: left out this frame: out of the camera's view, or (low spec only) past LOW_SPEC_REACH from it */
     private far = new Uint8Array(0);
     private last: Place[] = [];
     /** semis' trailers' places last frame */
@@ -436,9 +460,12 @@ export class TrafficView {
 
     /**
      * Every mover where it is at `tick`, wheels and legs turned by how far it went, lamps lit. In low spec, movers further
-     * than LOW_SPEC_REACH from `eye` (the camera) are drawn nowhere.
+     * than LOW_SPEC_REACH from `eye` (the camera) are drawn nowhere. With `look` (the camera's view, view-cone.ts) the
+     * movers it cannot see are left out too: not placed part by part, not sent to the GPU, and a kind of part with none
+     * left is not drawn at all (contributor, 2026-11-17). Every mover's distance gone is still kept, so wheels and legs
+     * are where they would be when it comes into view.
      */
-    update(tick: number, eye?: { x: number; z: number }): void {
+    update(tick: number, eye?: { x: number; y?: number; z: number }, look?: ViewCone): void {
         const model = this.model;
         if (!model) return;
         model.at(tick);
@@ -454,7 +481,8 @@ export class TrafficView {
             }
             l.x = p.x; l.y = p.y; l.z = p.z; l.hx = p.hx; l.hz = p.hz;
             if (model.movers[i].shape?.trailer) model.trailer!(i, tick, this.lastT[i]);
-            this.far[i] = reach < Infinity && Math.hypot(p.x - eye!.x, p.z - eye!.z) > reach ? 1 : 0;
+            this.far[i] = (reach < Infinity && Math.hypot(p.x - eye!.x, p.z - eye!.z) > reach)
+                || (look !== undefined && eye !== undefined && outOfView(p.x - eye.x, p.y - (eye.y ?? 0), p.z - eye.z, look, KEEP_M)) ? 1 : 0;
         }
         this.updateCars(model);
         this.updatePeople(model);
@@ -542,23 +570,14 @@ export class TrafficView {
                 q++;
             }
         });
-        for (const sm of this.shapeMeshes) for (const L of sm.layers) {
-            L.mesh.count = sm.n;
-            L.mesh.instanceMatrix.needsUpdate = true;
-            if (L.mesh.instanceColor) L.mesh.instanceColor.needsUpdate = true;
-        }
-        for (const name of ['wheel', 'hub', 'spoke']) M[name].count = w;
-        M.cargo.count = cg;
-        M.headlight.count = M.brake.count = 2 * j;
-        M.rider.count = q;
-        M.riderEye.count = M.riderPupil.count = 2 * q;
-        for (const name of ['rider', 'riderEye', 'riderPupil', 'wheel', 'hub', 'spoke', 'headlight', 'brake', 'cargo']) {
-            M[name].instanceMatrix.needsUpdate = true;
-        }
-        for (const name of ['rider', 'brake', 'cargo']) {
-            const c = M[name].instanceColor;
-            if (c) c.needsUpdate = true;
-        }
+        for (const sm of this.shapeMeshes) for (const L of sm.layers) drawn(L.mesh, sm.n);
+        for (const name of ['wheel', 'hub', 'spoke']) drawn(M[name], w);
+        drawn(M.cargo, cg);
+        drawn(M.headlight, 2 * j);
+        drawn(M.brake, 2 * j);
+        drawn(M.rider, q);
+        drawn(M.riderEye, 2 * q);
+        drawn(M.riderPupil, 2 * q);
     }
 
     /** The people drawn this frame packed into the first instances, as the cars (updateCars); not those inside a building. */
@@ -603,15 +622,10 @@ export class TrafficView {
             }
             j++;
         });
-        M.bean.count = j;
-        M.eye.count = M.pupil.count = M.leg.count = 2 * j;
-        M.hat.count = hat;
-        M.cap.count = cap;
-        for (const name of ['bean', 'eye', 'pupil', 'leg', 'hat', 'cap']) M[name].instanceMatrix.needsUpdate = true;
-        for (const name of ['bean', 'leg', 'hat']) {
-            const c = M[name].instanceColor;
-            if (c) c.needsUpdate = true;
-        }
+        drawn(M.bean, j);
+        for (const name of ['eye', 'pupil', 'leg']) drawn(M[name], 2 * j);
+        drawn(M.hat, hat);
+        drawn(M.cap, cap);
     }
 
     private updateLamps(model: TrafficModel, tick: number): void {

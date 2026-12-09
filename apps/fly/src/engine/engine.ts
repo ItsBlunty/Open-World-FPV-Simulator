@@ -23,6 +23,8 @@ import { CloudsView, IN_CLOUD_COLOUR, cloudFog } from '../render/clouds';
 import { CraneView } from '../render/crane';
 import { FreeCam } from '../render/freecam';
 import { FisheyeView, LOW_SPEC_OVERSAMPLE, NO_GPU_OVERSAMPLE } from '../render/fisheye';
+import { flatHalfRad } from '../render/view-cone';
+import type { ViewCone } from '../render/view-cone';
 import { SeeThrough, blocked } from '../render/see-through';
 import { lensById } from '../render/lenses';
 import { shadowReach } from '../render/shadow-follow';
@@ -270,8 +272,11 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
      */
     // Full graphics draws it the fast way (one wide face) when Settings > Camera > Lens drawing says so (graphics.ts
     // fastLens; owner, 2026-10-25); a change builds the view again.
+    // On WebGPU the exact lens draws its faces in one pass (fisheye.ts); ?facepasses draws a pass per face, to compare.
+    const onePassMax = gpuRenderer && (gpuRenderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend && !params.has('facepasses')
+        ? requiredLimits?.maxTextureDimension2D ?? 8192 : 0;
     const makeFisheye = (): FisheyeView => new FisheyeView({
-        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far,
+        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far, onePassMax,
         oversample: !lowSpec ? 1 : kit.graphics === 'low' ? LOW_SPEC_OVERSAMPLE : NO_GPU_OVERSAMPLE
     });
     let fisheye = makeFisheye();
@@ -677,9 +682,25 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
     let prevT = performance.now();
     let fps = 0;
     let lastHud = -Infinity;
+    /**
+     * Each frame's interval and the engine's own work in it, kept until the next HUD snapshot takes them (the page's
+     * frame graph, ui/perf-overlay.ts). Two clock reads a frame; nothing the sim sees.
+     */
+    const FRAMES_KEPT = 64;
+    const frames = { n: 0, at: 0, frame: new Float32Array(FRAMES_KEPT), work: new Float32Array(FRAMES_KEPT) };
+    function timedFrame(): void {
+        const t0 = performance.now();
+        frame();
+        if (frames.at > 0 && frames.n < FRAMES_KEPT) {
+            frames.frame[frames.n] = t0 - frames.at;
+            frames.work[frames.n] = performance.now() - t0;
+            frames.n++;
+        }
+        frames.at = t0;
+    }
     const hudMsg: EngineMsg & { type: 'hud' } = {
         type: 'hud',
-        hud: { s: new Float64Array(session.sim.s.length), ch: new Float32Array(8), p: { cells: 0, crashOn: false, smallAngleDeg: 25 }, respawnIn: null, fps: 0, mode: 'fpv', freeCam: false, trial: session.trials.status() }
+        hud: { s: new Float64Array(session.sim.s.length), ch: new Float32Array(8), p: { cells: 0, crashOn: false, smallAngleDeg: 25 }, respawnIn: null, fps: 0, mode: 'fpv', freeCam: false, frameMs: new Float32Array(FRAMES_KEPT), workMs: new Float32Array(FRAMES_KEPT), frameN: 0, trial: session.trials.status() }
     };
     /** the sound's frame (audio/frame.ts), refilled and posted every frame; sim events read up to here */
     const audioMsg: EngineMsg & { type: 'audio' } = { type: 'audio', a: new Float32Array(A.size) };
@@ -703,6 +724,24 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
         putTrains(a, trains, tick);
         putAir(a, air, tick);
         post(audioMsg);
+    }
+
+    /**
+     * What the camera sees this frame, as a cone (render/view-cone.ts): the lens's reach when the picture goes through
+     * it, else the flat picture's corner. Traffic outside it is left out (?alltraffic draws it all, to compare).
+     */
+    const cone: ViewCone = { dx: 0, dy: 0, dz: -1, halfRad: Math.PI, far: 0 };
+    const coneDir = new THREE.Vector3();
+    function viewCone(): ViewCone {
+        const cam = view.camera;
+        cam.getWorldDirection(coneDir);
+        cone.dx = coneDir.x;
+        cone.dy = coneDir.y;
+        cone.dz = coneDir.z;
+        const lens = (view.mode === 'fpv' || freeCam.active) && fisheye.active;
+        cone.halfRad = lens ? fisheye.reachRad : flatHalfRad(cam.fov, cam.aspect);
+        cone.far = cam.far;
+        return cone;
     }
 
     function frame(): void {
@@ -789,9 +828,13 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
             h.mode = view.mode;
             h.freeCam = freeCam.active;
             h.trial = session.trials.status();
+            h.frameMs.set(frames.frame);
+            h.workMs.set(frames.work);
+            h.frameN = frames.n;
+            frames.n = 0;
             post(hudMsg);
         }
-        trafficView.update(session.sim.tick, view.camera.position);
+        trafficView.update(session.sim.tick, view.camera.position, params.has('alltraffic') ? undefined : viewCone());
         drawTrains(session.sim.tick);
         airView.update(session.sim.tick);
         lightsView?.update(view.camera.position, session.sim.tick / 1000);
@@ -878,5 +921,5 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
         cam.updateProjectionMatrix();
         view.update(session.sim.s, 0);
     }
-    renderer.setAnimationLoop(frame);
+    renderer.setAnimationLoop(timedFrame);
 }

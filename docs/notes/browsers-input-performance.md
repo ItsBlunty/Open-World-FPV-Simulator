@@ -543,3 +543,109 @@ face is capped at 4096 texels (lens.ts MAX_SIZE), so on the owner's 2509x1371 sc
 Exact (`graphics.ts` `fastLens`, `isLensDrawing`). The Fast warning box no longer talks about Firefox. Checked headless:
 a saved 'auto' draws 3 faces. 646 tests; typecheck clean. Firefox's exact-lens cost after §2s: 5.7 ms CPU a frame at
 1280x715 (117 fps); at the owner's size not measured.
+
+## 2y. The exact lens in one pass, Three.js r187 (contributor, 2026-11-17): built, waiting to be flown
+
+**Asked:** "lets do those performance fixes from earlier, I reread blunty's notes and it seems like it affects him much
+more so even radio aside, it'd be a big benefit" (the lens cost of §2p-§2s). Evidence and tools:
+`docs/evidence/2026-11-17-one-pass-lens/results.md`.
+
+**Built:**
+- **three 0.186.1 -> 0.187.0** (MIT as before; `@types/three` with it). r187 writes an object's data once a frame where
+  r186 wrote it for every pass, which alone halves the buffer writes (498 -> 255 a frame), and it has what the one pass
+  needs: per-view culling for an ArrayCamera, its lighting, clipping and reversed-depth fixes.
+- **One pass** (`render/fisheye.ts`, `lens.ts` `shareFaces`): on WebGPU the exact lens draws its faces side by side
+  into one target (4x multisampled, half float, 32-bit depth, as the faces were) with one `THREE.ArrayCamera`, a
+  sub-camera per face with its crop and viewport, `perCameraFrustumCulled` on. The scene is walked, culled, sorted and
+  its objects' data written once; an object is drawn once per face it reaches. The lens pass reads the same texels from
+  the face's place in the shared target; no gap between faces (each crop already has 2 spare texels). A pass per face
+  stays for the WebGL 2 backend (the viewport's y runs the other way there; not built), for a layout wider than the GPU's
+  largest texture, and for `?facepasses`, to compare. The warm-up draws through the one pass (its pipelines are their own).
+  No setting: "Exact" is simply drawn this way. Rendering only; no sim state.
+
+**Evidence (the contributor's PC, RTX 3080):** CPU in `renderer.render()` a frame, Firefox 160 in a window: main 5.80 ms,
+r187 a pass per face 4.48, **one pass 2.87** (fast lens 2.55, no lens 2.37); at 2560 x 1355: 5.91 -> **2.44** (no lens
+2.27). Chrome 156: 3.83 -> 1.60. Buffer writes 498 -> 135 a frame. Same picture: 5-68 of 817 776 pixels differ at four
+pinned views (r187 against r186: 26-54). `?selftest` matches in Chrome and Firefox; low spec, the WebGL 2 backend, the
+fast lens, no lens, the chase camera and a resize draw. 73 files, 657 tests (new: `shareFaces` in `lens.test.ts`);
+typecheck clean.
+
+**Left open:**
+- Not flown by anyone; not measured on the owner's PC or on a weak GPU. The Firefox runs' frame rates were not
+  comparable (the window's own pacing varied), and two single long frames (92, 50 ms) in the one-pass runs were not
+  explained.
+- The shared target is one texture of all faces (3425 x 3233 at a 3200 x 1694 canvas): no more pixels than before, but
+  one allocation.
+- Draw order: the ArrayCamera's own view (150 deg) orders transparent things for all faces at once; no difference showed
+  in the pinned views (clouds, glass), but a sideways face could in principle blend two see-through things the other way.
+- What is left of a frame's 137 buffer writes is traffic and trains, about 60 kinds of instanced part each sending its
+  places once or twice a frame (554 KB); fewer traffic meshes or sending only what moved would be the next cut.
+- The WebGL 2 backend (Firefox on Linux) still draws a pass per face.
+
+**Then: traffic the camera cannot see is left out** (contributor, 2026-11-17: "can we do any other performance
+improvements?"). Measured first where a frame goes with the lens cheap (evidence §5): traffic was 1.96 of 3.23 ms in
+Chrome: every mover's parts placed each frame (0.74 ms), all their instance buffers sent, ~47 kinds of part drawn in the
+lens pass and the shadow pass, wherever the movers were. **Built:** `render/view-cone.ts` (`outOfView`: a ball round a
+mover against the camera's view as a cone, the lens's reach or a flat picture's corner, and its far plane);
+`TrafficView.update(tick, eye, look)` leaves out movers whose 25 m ball (the longest vehicle and its shadow) is outside,
+as low spec already left out far ones: they are not placed, the buffers are sent only up to the instances in use
+(`addUpdateRange`), and a kind of part with none left is not drawn at all. Distance gone is still kept for every mover,
+so wheels and legs are right when it comes into view. `?alltraffic` draws everything, to compare. Rendering only.
+**Evidence:** Chrome, the frame function 3.23 -> 2.05 ms; Firefox 160, `renderer.render()` 2.55 -> 1.32 ms, buffer
+writes 135 -> 81, draws 276 -> 130 (the scripted flight, low over the park; from high up everything is in view and
+nothing is saved). Same picture: 2-70 of 817 776 pixels differ at five pinned views with traffic standing, the noise of
+two grabs of one view. `?selftest` matches; 663 tests (new: `view-cone.test.ts`).
+With both, Firefox's `renderer.render()` went 5.8 -> 1.3 ms a frame on this PC in the scripted flight.
+**Left open:** the sim's own traffic rules (0.2-0.3 ms) run for every mover, as they must (replays); trains, planes and
+the crane are not cut; a mover's shadow longer than the 25 m ball allows (a very low sun) would pop: the sun is fixed.
+
+**Then: a frame graph on a key** (contributor, 2026-11-17, with a Velocidrone screenshot: "If you press [F12] ... the
+current FPS value, average FPS value, and latency ... are displayed at the top right"). **Built:** F2 (F12 is the
+browser's own: a page cannot take it), or Settings > Graphics > Frame graph while flying, kept in the settings: at the
+top right under the HUD's lines, the frame rate over the last half second, its average over the last 10 s, the 1 % and
+0.1 % lows (the rate of the slowest 1 % and 0.1 % of those frames taken together: what a stutter shows in), a frame's
+time and in brackets the engine's own work in it, over a bar per frame of the last 120 (amber from 1.4x the usual
+frame, red from 2x). The engine times each frame (two clock reads round its frame function) and sends the intervals
+with the HUD snapshot (`HudSnapshot.frameMs`, `workMs`, `frameN`), so it is right with the engine in a worker too; the
+page keeps them (`ui/perf-stats.ts`, pure, tested) and redraws ten times a second (`ui/perf-overlay.ts`). Off, it costs
+the two clock reads. Our own layout and numbers, not a copy of another sim's.
+**Evidence:** headless Chrome (`plan-perf.mjs`, `perf-graph.png`): hidden at first, F2 shows it and it fills (avg 133,
+1 % 57, 0.1 % 19, 135 fps, 7.4 (1.9) ms), the setting is saved, F2 hides it. 75 files, 668 tests; typecheck clean.
+**Left open:** Firefox rounds page clocks to 1 ms, so there the lows and the work figure move in 1 ms steps; "latency"
+here is frame time, not stick-to-screen time (that needs the browser's Event Timing, noted under §2w's ideas); the graph
+is not shown in the replay viewer.
+**The meter polished** (contributor, 2026-11-17: "can you make the meter look more polished"): labels over their
+numbers, the rate now large at the right over the frame time, and the graph now the frame rate of each frame as a filled
+shape (the average at three quarters of the height, a round number at the top, dips in amber and red, the engine's own
+work in its corner). `perf-graph.png` is the new look.
+
+## 2z. Flown, and a performance log (contributor, 2026-11-18; brought to this branch 2026-12-07)
+
+**Flown.** The contributor flew this work in a test build (this branch merged with the Air75 II presets and the radio
+helper's branch) in Firefox, by the ordinary gamepad path (the helper not running), with a HelloRadioSky V12 Max:
+
+> "I flew it last night and performance is good, it feels very reactive. I hadn't flown in a sim or IRL in a week or two
+> but was able to fly the sim 75mm drone similar to how I fly my real ones."
+
+No numbers were kept from that flight ("were the latency numbers logged?": no, the frame graph is on the screen only),
+so: "Yes a log would be helpful".
+
+**The performance log.**
+- While flying (not paused, not in a menu or the replay viewer), once a second, a row of what the frame graph and the
+  HUD's bottom line show: frames that second, its longest frame, the engine's own work a frame, how the radio reached
+  the page and its reports a second. With the radio timing readout (branch `firefox-radio-rate`) the same rows also
+  carry how old the newest stick sample was, the gaps between samples and clumping; on this branch those columns are
+  empty. Every frame's time also goes in a histogram (0.1 ms bins to 100 ms), so the visit's average and 1 % / 0.1 %
+  lows are exact.
+- Kept in this browser for every visit, the newest 30 (IndexedDB database `owfpv-perf`, its own, so the saved flights'
+  database is not touched); saved every 20 s and when the page is hidden or closed; an hour is about 200 KB. Clear all
+  data deletes them too.
+- Settings > Graphics > Performance log: one line a visit, Download (a CSV file: '#' lines with the build, browser,
+  screen, GPU, renderer, graphics settings, quad, world, radios seen and a summary, then a row a second;
+  `pandas.read_csv(path, comment='#')`), Delete the logs (asks for a second click).
+- Not a stick-to-picture latency: the page sees when a stick sample reached it and how long frames took, not the time
+  on the way in (USB, the browser) or out to the screen.
+- `apps/fly/src/perf-log.ts` (pure: rows, summary, CSV), `perf-log-store.ts`, `main.ts` (fed with each HUD message
+  beside the frame graph; the Settings section). UI only: nothing feeds the sim.
+- Evidence `docs/evidence/2026-11-18-perf-log/`: headless Chrome with the demo sticks, 12 rows after 25 s, the list,
+  the CSV. Not run with a real radio in a browser, not run in Firefox. 5 tests, 673 pass.

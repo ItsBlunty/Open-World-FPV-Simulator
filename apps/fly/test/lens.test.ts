@@ -1,7 +1,7 @@
 // The FPV lens model (render/lens.ts, ported from Gyroflow's opencv_fisheye) and the cube-face layout that draws it.
 
 import { describe, expect, it } from 'vitest';
-import { FACES, distort, faceOf, foldAngle, lensFov, lensFromGyroflow, lensLayout, onFace, rayAt, undistort } from '../src/render/lens';
+import { FACES, distort, faceOf, foldAngle, lensFov, lensFromGyroflow, lensLayout, onFace, rayAt, shareFaces, undistort } from '../src/render/lens';
 import type { Vec3 } from '../src/render/lens';
 import { DEFAULT_LENS, LENSES, lensById } from '../src/render/lenses';
 
@@ -117,5 +117,29 @@ describe('cube-face layout', () => {
         const L = lensLayout(ratel2, 1920, 1080);
         expect(L.lut[0]).toBe(0);
         expect(L.lut[L.lut.length - 1]).toBeCloseTo(undistort(L.rMax, ratel2.k)!, 6);
+    });
+});
+
+describe('the faces in one target (one pass)', () => {
+    const face = (width: number, height: number) => ({ x0: 0, x1: 1, y0: 0, y1: 1, width, height });
+    const none = face(0, 0);
+
+    it('puts the drawn faces side by side in face order and skips the others', () => {
+        // front, back (not seen), right, left, up and down (not seen): as every lens offered lays out
+        const one = shareFaces([face(711, 1072), none, face(304, 1240), face(304, 1240), none, none], 8192);
+        expect(one).toEqual({ width: 1319, height: 1240, left: [0, -1, 711, 1015, -1, -1] });
+    });
+
+    it('keeps a target per face when the row does not fit the largest texture, or nothing is drawn', () => {
+        expect(shareFaces([face(4096, 3000), none, face(2500, 4096), face(2500, 4096), none, none], 8192)).toBeNull();
+        expect(shareFaces([face(4096, 3000), none, face(2500, 4096), face(2500, 4096), none, none], 16384)).not.toBeNull();
+        expect(shareFaces([none, none, none, none, none, none], 8192)).toBeNull();
+    });
+
+    it('a real layout fits: the default lens on a 4K screen', () => {
+        const L = lensLayout(lensById(DEFAULT_LENS)!, 3840, 2160);
+        const one = shareFaces(L.faces, 16384)!;
+        expect(one.width).toBe(L.faces.reduce((s, F) => s + F.width, 0));
+        expect(one.height).toBe(Math.max(...L.faces.map((F) => F.height)));
     });
 });
