@@ -351,3 +351,14 @@ level of 20 % of top speed, so none of it was heard; fixed in the sound (`docs/n
 whether a real quad holds its motors higher through a sustained zero-throttle roll (a blackbox log would tell).
 Dynamic idle was added then (Betaflight's, off by default); it cannot show its real purpose here because rotor speed
 does not respond to the airflow through the prop (the inflow gap above).
+
+### F9. Resting is an approximation (added 2026-12-09, capsule colliders only)
+
+**What it does.** A capsule-collider quad that sits still on something falls asleep (`SimParams.rest`, `docs/notes/physics.md`
+§2x): its velocities are set to zero and its pose is held until the force on it changes by 2 % of its weight or the
+torque by 0.002 N m, or a moving surface comes near. **What differs from the full solve:** the snap to zero at the moment
+it falls asleep (it is already under 1 cm/s and 0.1 rad/s), and load changes below those thresholds move nothing while
+asleep, where the full solve might let it creep (a slow slide on a slope, a slow tip from a growing I-term). The
+thresholds are numerical choices, not measured. **Feel:** none expected; the owner should watch for a quad that should
+slide or tip and does not. Presets without a capsule collider do not rest.
+

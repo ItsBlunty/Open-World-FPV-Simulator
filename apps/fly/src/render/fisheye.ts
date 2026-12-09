@@ -56,6 +56,8 @@ export interface FisheyeOptions {
     oversample?: number;
     /** full graphics, exact lens: the widest target the faces may share to be drawn in one pass; 0 or absent: a pass each */
     onePassMax?: number;
+    /** how near a surface can come to the lens, m (CraftView.lensClear; default CAMERA_NEAR) */
+    clear?: number;
 }
 
 export class FisheyeView {
@@ -85,6 +87,7 @@ export class FisheyeView {
     /** a face-sized target for the warm-up: same format and samples as the faces, so the same pipelines */
     private readonly warmTarget: THREE.RenderTarget;
     private lens: LensProfile | null = null;
+    private readonly clear: number;
     private width = 0;
     private height = 0;
     /** face texels per screen pixel (settable from the console, then setSize again) */
@@ -96,6 +99,7 @@ export class FisheyeView {
         this.single = opts.lowSpec || opts.wide === true;
         this.oversample = opts.oversample ?? 1;
         this.onePassMax = this.single ? 0 : opts.onePassMax ?? 0;
+        this.clear = opts.clear ?? CAMERA_NEAR;
         // 32-bit float depth: Three.js gives a render target 24-bit depth unless told, and reversed depth needs float to
         // reach far; with 24 bits, 5 cm park paths lost to the grass 400 m away through the lens (owner, 2026-10-25)
         const make = (size: number): THREE.RenderTarget => {
@@ -116,7 +120,7 @@ export class FisheyeView {
         };
         this.targets = FACES.map(() => make(1));
         this.warmTarget = make(64);
-        this.cams = FACES.map(() => new THREE.PerspectiveCamera(90, 1, CAMERA_NEAR, opts.far));
+        this.cams = FACES.map(() => new THREE.PerspectiveCamera(90, 1, this.clear, opts.far));
         this.faceQ = FACES.map((F) => {
             const v = (a: readonly number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]);
             const m = new THREE.Matrix4().makeBasis(v(F.right), v(F.up), v(F.fwd).negate());
@@ -201,9 +205,9 @@ export class FisheyeView {
             const t = Math.max(Math.abs(F.x0), Math.abs(F.x1), Math.abs(F.y0), Math.abs(F.y1));
             c.fov = (2 * Math.atan(t) * 180) / Math.PI;
             c.aspect = 1;
-            // the near plane cuts at CAMERA_NEAR along the axis but nearer along a slanted ray: brought in so nothing
-            // CAMERA_NEAR from the lens is cut, even in the crop's furthest corner (~80 deg off the axis in low spec)
-            c.near = CAMERA_NEAR / Math.hypot(1, Math.max(Math.abs(F.x0), Math.abs(F.x1)), Math.max(Math.abs(F.y0), Math.abs(F.y1)));
+            // the near plane cuts at `clear` along the axis but nearer along a slanted ray: brought in so nothing
+            // `clear` from the lens is cut, even in the crop's furthest corner (~80 deg off the axis in low spec)
+            c.near = this.clear / Math.hypot(1, Math.max(Math.abs(F.x0), Math.abs(F.x1)), Math.max(Math.abs(F.y0), Math.abs(F.y1)));
             c.setViewOffset(2 * t, 2 * t, F.x0 + t, t - F.y1, F.x1 - F.x0, F.y1 - F.y0);
             c.updateProjectionMatrix();
         });
@@ -212,7 +216,7 @@ export class FisheyeView {
             // its own view only orders what is drawn: wide enough to hold every face's objects in front of it
             this.array.fov = 150;
             this.array.aspect = 1;
-            this.array.near = CAMERA_NEAR;
+            this.array.near = this.clear;
             this.array.far = this.cams[0].far;
             this.array.updateProjectionMatrix();
         }

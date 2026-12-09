@@ -74,6 +74,13 @@ export class CourseWorld implements ContactWorld {
         return best;
     }
 
+    /** ContactWorld.nearSegment: the inner world's answer (yes when it cannot tell), then the courses' solids. */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        if (this.inner.nearSegment?.(ax, ay, az, bx, by, bz, r) ?? true) return true;
+        for (const w of this.extra) if (w.nearSegment(ax, ay, az, bx, by, bz, r)) return true;
+        return false;
+    }
+
     pushOut(x: number, y: number, z: number, r: number, out: { x: number; y: number; z: number }): boolean {
         if (this.inner.pushOut(x, y, z, r, out)) return true;
         for (const w of this.extra) if (w.pushOut(x, y, z, r, out)) return true;

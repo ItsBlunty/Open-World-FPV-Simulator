@@ -265,6 +265,8 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
     view.uptiltDeg = cfg.uptiltDeg;
     view.fovDeg = cfg.fovDeg;
     view.resize(size.width, size.height);
+    // the preset's camera position and the clearance round it (sim-core SimParams.cameraLens); replays fly the same quad
+    view.setMount(session.sim.p.cameraLens);
     scene.add(view.craft);
     /**
      * the FPV camera's lens (render/fisheye.ts), also on the free camera (owner, 2026-10-18); the chase camera stays flat.
@@ -276,7 +278,7 @@ export async function startEngine(port: Port, canvas: HTMLCanvasElement | Offscr
     const onePassMax = gpuRenderer && (gpuRenderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend && !params.has('facepasses')
         ? requiredLimits?.maxTextureDimension2D ?? 8192 : 0;
     const makeFisheye = (): FisheyeView => new FisheyeView({
-        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far, onePassMax,
+        lowSpec, wide: fastLens(cfg.lensDrawing), far: view.camera.far, onePassMax, clear: view.lensClear,
         oversample: !lowSpec ? 1 : kit.graphics === 'low' ? LOW_SPEC_OVERSAMPLE : NO_GPU_OVERSAMPLE
     });
     let fisheye = makeFisheye();

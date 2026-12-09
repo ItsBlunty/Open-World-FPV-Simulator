@@ -12,6 +12,8 @@ import type { Train, TrainPlace } from './train';
 import { boxNear } from './world';
 import type { Near } from './world';
 
+/** near3's cache: a scan covers a box this much bigger than the ask that made it, m [numerical choice] */
+const NEAR_CACHE = 8;
 /** Conservative-advancement steps per sphere and box in sweep(); a hit is closer than SWEEP_EPS, m (as world.ts) */
 const SWEEP_STEPS = 32;
 const SWEEP_EPS = 1e-4;
@@ -30,6 +32,10 @@ export class TrainWorld implements ContactWorld {
     private readonly reach: number[];
     private readonly near: Near = { d: 0, nx: 0, ny: 0, nz: 0 };
     private readonly hits: number[] = [];
+    /** near3's cache: the box of its last full scan (this tick's), and the movers that may reach into it, in index order */
+    private readonly nearBox = new Float64Array(6);
+    private nearTick = -1;
+    private readonly nearCached: number[] = [];
     /** nearest()'s last point and vehicle, and the point in that vehicle's frame */
     private ci = -1;
     private cx = 0;
@@ -76,9 +82,25 @@ export class TrainWorld implements ContactWorld {
     /** The vehicles whose boxes may reach into [x0, x1] x [y0, y1] x [z0, z1] grown by pad (into this.hits). */
     private near3(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, pad: number): number[] {
         this.placeAll();
+        // the first ask of a tick, or one outside the box of the last scan, scans every mover against a box NEAR_CACHE
+        // bigger (bounds with that much slack); later asks inside it test only those, in index order, so they find
+        // exactly the movers a full scan finds (the craft asks hundreds of times a tick, all near it)
+        const c = this.nearBox;
+        if (this.nearTick !== this.placed || x0 - pad < c[0] || y0 - pad < c[1] || z0 - pad < c[2] || x1 + pad > c[3] || y1 + pad > c[4] || z1 + pad > c[5]) {
+            c[0] = x0 - pad - NEAR_CACHE; c[1] = y0 - pad - NEAR_CACHE; c[2] = z0 - pad - NEAR_CACHE;
+            c[3] = x1 + pad + NEAR_CACHE; c[4] = y1 + pad + NEAR_CACHE; c[5] = z1 + pad + NEAR_CACHE;
+            this.nearTick = this.placed;
+            this.nearCached.length = 0;
+            for (let i = 0; i < this.p0.length; i++) {
+                const q = this.p0[i];
+                const p = this.reach[i];
+                if (c[3] < q.x - p || c[0] > q.x + p || c[5] < q.z - p || c[2] > q.z + p || c[4] < q.y - p - 0.5 || c[1] > q.y + p + TOP) continue;
+                this.nearCached.push(i);
+            }
+        }
         const h = this.hits;
         h.length = 0;
-        for (let i = 0; i < this.p0.length; i++) {
+        for (const i of this.nearCached) {
             const q = this.p0[i];
             const p = this.reach[i] + pad;
             if (x1 < q.x - p || x0 > q.x + p || z1 < q.z - p || z0 > q.z + p) continue;
@@ -162,6 +184,17 @@ export class TrainWorld implements ContactWorld {
             }
         }
         return k;
+    }
+
+    /**
+     * ContactWorld.nearSegment: the inner world's answer (yes when it cannot tell), then yes for any mover whose bounds
+     * reach the segment's box grown by r and the farthest a mover goes in a tick (contacts() counts a moving surface
+     * that far beyond r). Bounds only, so it never says no when a part is within reach.
+     */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        if (this.inner.nearSegment?.(ax, ay, az, bx, by, bz, r) ?? true) return true;
+        return this.near3(ax < bx ? ax : bx, ay < by ? ay : by, az < bz ? az : bz, ax > bx ? ax : bx, ay > by ? ay : by, az > bz ? az : bz,
+            r + TRAIN_VMAX * DT + 1e-3).length > 0;
     }
 
     pushOut(x: number, y: number, z: number, r: number, out: { x: number; y: number; z: number }): boolean {

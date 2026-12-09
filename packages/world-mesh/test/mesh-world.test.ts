@@ -225,3 +225,62 @@ describe('build', () => {
         expect(w.queryRay(0, 0, 0, 1, 0, 0, 10)).toBeNull();
     });
 });
+
+describe('MeshContactWorld.nearSegment', () => {
+    // one triangle in the plane y = 0, covering x, z in [0, 1] below the diagonal
+    const w = new MeshContactWorld(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), new Uint32Array([0, 1, 2]));
+
+    it('says yes within r of the triangle and no beyond it', () => {
+        expect(w.nearSegment(0.2, 0.1, 0.2, 0.3, 0.1, 0.2, 0.11)).toBe(true);
+        expect(w.nearSegment(0.2, 0.1, 0.2, 0.3, 0.1, 0.2, 0.09)).toBe(false);
+        // the near point between the ends: both ends 0.5 up, the middle crosses the plane
+        expect(w.nearSegment(0.2, 0.5, 0.2, 0.2, -0.5, 0.2, 0.01)).toBe(true);
+        // beside the triangle's edge: closest at 0.1 from its corner
+        expect(w.nearSegment(-0.1, 0, -0.5, -0.1, 0, 0.5, 0.11)).toBe(true);
+        expect(w.nearSegment(-0.1, 0, -0.5, -0.1, 0, 0.5, 0.09)).toBe(false);
+        // a single point (both ends equal)
+        expect(w.nearSegment(0.2, 0.05, 0.2, 0.2, 0.05, 0.2, 0.06)).toBe(true);
+        expect(w.nearSegment(2, 0.05, 2, 2, 0.05, 2, 0.06)).toBe(false);
+    });
+});
+
+describe('the leaf cache changes no answer', () => {
+    // a dense triangle soup in a 4 m cube, so a craft-sized query meets several leaves
+    const rand = rng(11);
+    const pos: number[] = [];
+    for (let i = 0; i < 3000; i++) {
+        const cx = rand() * 4, cy = rand() * 4, cz = rand() * 4;
+        for (let v = 0; v < 3; v++) pos.push(cx + (rand() - 0.5) * 0.4, cy + (rand() - 0.5) * 0.4, cz + (rand() - 0.5) * 0.4);
+    }
+
+    it('a craft wandering through it gets bit-identical contacts, push-outs, sweeps and capsule answers from a warm cache and a cold one', () => {
+        const warm = new MeshContactWorld(pos);
+        let x = 2, y = 2, z = 2;
+        const outW = new Float64Array(32), outC = new Float64Array(32);
+        const pW = { x: 0, y: 0, z: 0 }, pC = { x: 0, y: 0, z: 0 };
+        let touched = 0;
+        for (let i = 0; i < 400; i++) {
+            // small steps, with a jump now and then (the cache is built again)
+            if (i % 50 === 49) { x = rand() * 4; y = rand() * 4; z = rand() * 4; }
+            x += (rand() - 0.5) * 0.06; y += (rand() - 0.5) * 0.06; z += (rand() - 0.5) * 0.06;
+            // a cold world: a new one, its cache built round this tick's first query
+            const cold = new MeshContactWorld(pos);
+            for (let s = 0; s < 6; s++) {
+                const sx = x + (rand() - 0.5) * 0.25, sy = y + (rand() - 0.5) * 0.1, sz = z + (rand() - 0.5) * 0.25;
+                const r = 0.01 + rand() * 0.04;
+                const kW = warm.contacts(sx, sy, sz, r, outW, 8), kC = cold.contacts(sx, sy, sz, r, outC, 8);
+                expect(kW).toBe(kC);
+                expect(Array.from(outW.subarray(0, kW * 4))).toEqual(Array.from(outC.subarray(0, kC * 4)));
+                if (kW > 0) touched++;
+                expect(warm.pushOut(sx, sy, sz, r, pW)).toBe(cold.pushOut(sx, sy, sz, r, pC));
+                expect([pW.x, pW.y, pW.z]).toEqual([pC.x, pC.y, pC.z]);
+                const ex = sx + (rand() - 0.5) * 0.05, ey = sy + (rand() - 0.5) * 0.05, ez = sz + (rand() - 0.5) * 0.05;
+                expect(warm.nearSegment(sx, sy, sz, ex, ey, ez, r)).toBe(cold.nearSegment(sx, sy, sz, ex, ey, ez, r));
+                const a = sweep1(warm, [sx, sy, sz], [ex, ey, ez], r), b = sweep1(cold, [sx, sy, sz], [ex, ey, ez], r);
+                expect(a.t).toBe(b.t);
+                expect(a.out).toEqual(b.out);
+            }
+        }
+        expect(touched).toBeGreaterThan(100);
+    });
+});

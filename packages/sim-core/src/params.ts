@@ -18,6 +18,14 @@ export interface PresetField<T = unknown> {
     max?: number;
 }
 
+/** the FPV camera's place on the craft (SimParams.cameraLens) */
+export interface CameraLens {
+    /** body frame (x right, y up, z back), m */
+    pos: [number, number, number];
+    /** the ball of this radius around pos is inside the collider, m */
+    clear: number;
+}
+
 export interface PresetJson {
     id: string;
     name: string;
@@ -49,6 +57,24 @@ export interface SimParams {
     motorYaw: Float64Array; // +1 = CW prop (reaction yaw left, +y torque), -1 = CCW
     cda: [number, number, number]; // m^2 along body x, y, z
     spheres: Float64Array; // n x (x, y, z, r) body frame, m
+    /**
+     * the motor whose prop each sphere stands for (motor order), -1 for the frame: prop strikes look only at the props.
+     * Presets with duct spheres have [0, 1, 2, 3, -1] (spheres 0-3 are the props), a lone body sphere [-1].
+     */
+    sphereMotor: Int8Array;
+    /**
+     * A capsule collider (preset collider_capsules_mm) is many small spheres, one chain per capsule: these are the
+     * chains, 5 numbers each (first sphere, count, then the body-frame centre x, y, z and the radius of a ball holding
+     * the whole chain, m), so the contact search asks about a chain only when its ball is near something, and about
+     * the body only when the bounding ball is. null: the few spheres are asked about directly (the duct presets).
+     */
+    sphereGroups: Float64Array | null;
+    /**
+     * Resting (Sim REST): the body falls asleep when it sits still on something and skips its contact queries until the
+     * forces on it change. On for capsule colliders (their many spheres made resting costly); off for every other
+     * preset, which keeps their flights exactly as before.
+     */
+    rest: boolean;
     boundRadius: number; // body origin -> farthest sphere surface, m
     vBounce: number;
     vCrash: number;
@@ -89,6 +115,12 @@ export interface SimParams {
     itermWindup: number;
     /** lowest body point below the centre with the craft level, m: where the platform goes (C.2) */
     bodyBottom: number;
+    /**
+     * the FPV camera's lens (preset camera_pos_mm): where it sits in the body frame, m, and the radius of the ball
+     * around it that stays inside the collider (less a spare for the solver's last fraction of a millimetre), m, which
+     * the renderer's near plane must stay within. null: the camera sits at the body's centre (the presets without it).
+     */
+    cameraLens: CameraLens | null;
     /** the wind of the place (wind.ts); null: still air, exactly the model without wind */
     wind: WindConfig | null;
     /**
@@ -386,9 +418,11 @@ export function compileParams(p: PresetJson, o: ParamOverrides = {}): SimParams 
 
     const wb = num(p, 'wheelbase_mm');
     void wb;
-    const off = num(p, 'collider_duct_offset_mm') / 1000;
-    const ductR = num(p, 'collider_duct_radius_mm') / 1000;
-    const bodyR = num(p, 'collider_body_radius_mm') / 1000;
+    // a capsule collider (collider_capsules_mm) replaces the duct and body spheres; their fields are then not read
+    const capsuleCollider = p.fields.collider_capsules_mm !== undefined;
+    const off = capsuleCollider ? 0 : num(p, 'collider_duct_offset_mm') / 1000;
+    const ductR = capsuleCollider ? 0 : num(p, 'collider_duct_radius_mm') / 1000;
+    const bodyR = capsuleCollider ? 0 : num(p, 'collider_body_radius_mm') / 1000;
     // motor positions follow the wheelbase diagonal
     const arm = num(p, 'wheelbase_mm') / 2000 / Math.SQRT2;
     // Betaflight quad X order: M1 rear-right, M2 front-right, M3 rear-left, M4 front-left.
@@ -414,7 +448,14 @@ export function compileParams(p: PresetJson, o: ParamOverrides = {}): SimParams 
     const motorYaw = new Float64Array([1, -1, -1, 1]);
 
     let spheres: Float64Array;
-    if (ductR > 0 && squash) {
+    let sphereMotor: Int8Array;
+    let sphereGroups: Float64Array | null = null;
+    if (capsuleCollider) {
+        const c = capsuleSpheres(p, motorPos);
+        spheres = c.spheres;
+        sphereMotor = c.motor;
+        sphereGroups = c.groups;
+    } else if (ductR > 0 && squash) {
         const sx = squash.hx * squash.scale, sz = squash.hz * squash.scale;
         spheres = new Float64Array([
             sx, 0, sz, ductR,
@@ -434,6 +475,7 @@ export function compileParams(p: PresetJson, o: ParamOverrides = {}): SimParams 
     } else {
         spheres = new Float64Array([0, 0, 0, bodyR]);
     }
+    if (!capsuleCollider) sphereMotor = new Int8Array(spheres.length > 4 ? [0, 1, 2, 3, -1] : [-1]);
     let boundRadius = 0;
     let bodyBottom = 0;
     for (let i = 0; i < spheres.length; i += 4) {
@@ -486,6 +528,9 @@ export function compileParams(p: PresetJson, o: ParamOverrides = {}): SimParams 
         motorYaw,
         cda: [cdaH, cdaV, cdaH],
         spheres,
+        sphereMotor: sphereMotor!,
+        sphereGroups,
+        rest: capsuleCollider,
         boundRadius,
         vBounce,
         vCrash,
@@ -525,11 +570,82 @@ export function compileParams(p: PresetJson, o: ParamOverrides = {}): SimParams 
         rotorInertia: num(p, 'rotor_inertia_kgm2') * (o.propInertia ?? 1),
         itermWindup: 0.85,
         bodyBottom,
+        cameraLens: cameraLensOf(p, spheres),
         // validated here (a bad wind throws RangeError: a log carrying one refuses to replay)
         wind: compileWind(o.wind) ? { ...o.wind! } : null,
         ...wakeOf(p, o.wake ?? 1),
         inflow
     };
+}
+
+/** capsule chains: the surface between two neighbouring spheres dips at most this far below the capsule's, m [numerical choice] */
+export const CAPSULE_DIP = 0.0015;
+/** the lens ball's spare (the solver's resting skin of 0.5 mm plus 1.5 mm for a push-out not yet undone), m [numerical choice] */
+export const LENS_SPARE = 0.002;
+
+/**
+ * A capsule collider (preset collider_capsules_mm, with collider_prop_discs_mm for the props) as chains of spheres,
+ * since every ContactWorld answers for spheres. Each capsule (A, B, radius r, mm, body frame) becomes spheres of radius
+ * r spaced along A-B no further apart than lets the surface between two dip CAPSULE_DIP. Each prop's disc is two
+ * crossed capsules of radius collider_prop_discs_mm.radius at its height above the motor, reaching the prop tips
+ * (prop_diameter_mm); the props come first, in motor order, so sphereMotor can name them.
+ */
+function capsuleSpheres(p: PresetJson, motorPos: Float64Array): { spheres: Float64Array; motor: Int8Array; groups: Float64Array } {
+    const caps: { a: number[]; b: number[]; r: number; motor: number }[] = [];
+    const disc = p.fields.collider_prop_discs_mm?.value as { height: number; radius: number } | undefined;
+    if (disc) {
+        const pr = num(p, 'prop_diameter_mm') / 2000;
+        const h = disc.height / 1000, r = disc.radius / 1000, l = pr - r;
+        if (!(r > 0 && l > 0)) throw new Error(`preset ${p.id}: collider_prop_discs_mm.radius must be above 0 and below the prop radius`);
+        for (let m = 0; m < 4; m++) {
+            const x = motorPos[m * 3], y = motorPos[m * 3 + 1] + h, z = motorPos[m * 3 + 2];
+            caps.push({ a: [x - l, y, z], b: [x + l, y, z], r, motor: m });
+            caps.push({ a: [x, y, z - l], b: [x, y, z + l], r, motor: m });
+        }
+    }
+    for (const c of p.fields.collider_capsules_mm.value as number[][]) {
+        if (c.length !== 7 || !(c[6] > 0)) throw new Error(`preset ${p.id}: each of collider_capsules_mm is [ax, ay, az, bx, by, bz, r] with r above 0`);
+        caps.push({ a: [c[0] / 1000, c[1] / 1000, c[2] / 1000], b: [c[3] / 1000, c[4] / 1000, c[5] / 1000], r: c[6] / 1000, motor: -1 });
+    }
+    const sp: number[] = [], mo: number[] = [], gr: number[] = [];
+    for (const c of caps) {
+        const dx = c.b[0] - c.a[0], dy = c.b[1] - c.a[1], dz = c.b[2] - c.a[2];
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const dip = Math.min(CAPSULE_DIP, c.r / 2);
+        const gap = 2 * Math.sqrt(c.r * c.r - (c.r - dip) * (c.r - dip));
+        const steps = Math.max(1, Math.ceil(len / gap - 1e-9));
+        const first = sp.length / 4;
+        for (let k = 0; k <= steps; k++) {
+            const t = len > 0 ? k / steps : 0;
+            sp.push(c.a[0] + dx * t, c.a[1] + dy * t, c.a[2] + dz * t, c.r);
+            mo.push(c.motor);
+            if (len === 0) break;
+        }
+        gr.push(first, sp.length / 4 - first, c.a[0] + dx / 2, c.a[1] + dy / 2, c.a[2] + dz / 2, len / 2 + c.r);
+    }
+    return { spheres: new Float64Array(sp), motor: new Int8Array(mo), groups: new Float64Array(gr) };
+}
+
+/**
+ * The lens of a preset with camera_pos_mm: its place, and the ball around it inside the collider's spheres (the
+ * deepest sphere holding it, less LENS_SPARE). Throws when the lens is not that deep inside, since then a surface the
+ * quad rests against could come between the lens and the near plane.
+ */
+function cameraLensOf(p: PresetJson, spheres: Float64Array): CameraLens | null {
+    const f = p.fields.camera_pos_mm;
+    if (f === undefined) return null;
+    const v = f.value as number[];
+    if (v.length !== 3) throw new Error(`preset ${p.id}: camera_pos_mm is [x, y, z]`);
+    const pos: [number, number, number] = [v[0] / 1000, v[1] / 1000, v[2] / 1000];
+    let deep = -Infinity;
+    for (let i = 0; i < spheres.length; i += 4) {
+        const dx = pos[0] - spheres[i], dy = pos[1] - spheres[i + 1], dz = pos[2] - spheres[i + 2];
+        const d = spheres[i + 3] - Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > deep) deep = d;
+    }
+    const clear = deep - LENS_SPARE;
+    if (!(clear > 0)) throw new Error(`preset ${p.id}: camera_pos_mm must be more than ${LENS_SPARE * 1000} mm inside the collider`);
+    return { pos, clear };
 }
 
 /**

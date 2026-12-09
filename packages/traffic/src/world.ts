@@ -292,6 +292,22 @@ export class TrafficWorld implements ContactWorld {
         return k;
     }
 
+    /**
+     * ContactWorld.nearSegment: the inner world's answer (yes when it cannot tell), then yes for any parked box or mover
+     * whose bounds reach the segment's box grown by r and the farthest any mover goes in a tick (contacts() counts a
+     * moving surface that far beyond r). Bounds only, so it never says no when a part is within reach.
+     */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        if (this.inner.nearSegment?.(ax, ay, az, bx, by, bz, r) ?? true) return true;
+        const x0 = ax < bx ? ax : bx, y0 = ay < by ? ay : by, z0 = az < bz ? az : bz;
+        const x1 = ax > bx ? ax : bx, y1 = ay > by ? ay : by, z1 = az > bz ? az : bz;
+        const half = Math.max(x1 - x0, z1 - z0);
+        for (const b of this.model.staticsNear((x0 + x1) / 2, (z0 + z1) / 2, r + half)) {
+            if (!(x1 + r < b.x0 || x0 - r > b.x1 || y1 + r < b.y0 || y0 - r > b.y1 || z1 + r < b.z0 || z0 - r > b.z1)) return true;
+        }
+        return this.moversNear(x0, y0, z0, x1, y1, z1, r + this.model.maxSpeed * DT + 1e-3).length > 0;
+    }
+
     pushOut(x: number, y: number, z: number, r: number, out: { x: number; y: number; z: number }): boolean {
         if (this.inner.pushOut(x, y, z, r, out)) return true;
         let best = 0;

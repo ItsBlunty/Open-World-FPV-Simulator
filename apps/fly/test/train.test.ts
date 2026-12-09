@@ -342,3 +342,19 @@ describe('the train for respawns (movingNear)', () => {
         expect(w.movingNear(pl.x - pl.hz * 50, pl.y + 1.5, pl.z + pl.hx * 50, 0.5)).toBe(false);
     });
 });
+
+describe('the train for capsule colliders (nearSegment)', () => {
+    it('says yes for a segment along its engine and no for one 50 m to the side, over a world that says no', () => {
+        const still = { sweep: () => -1, pushOut: () => false, contacts: () => 0, nearSegment: () => false };
+        const w = new TrainWorld(still, TRAIN0);
+        w.at(60000);
+        const pl = w.placeOf(0);
+        expect(w.nearSegment(pl.x - 0.1, pl.y + 1.5, pl.z, pl.x + 0.1, pl.y + 1.5, pl.z, 0.02)).toBe(true);
+        const sx = pl.x - pl.hz * 50, sz = pl.z + pl.hx * 50;
+        expect(w.nearSegment(sx - 0.1, pl.y + 1.5, sz, sx + 0.1, pl.y + 1.5, sz, 0.02)).toBe(false);
+        // an inner world that cannot tell is taken as yes
+        const unsure = new TrainWorld({ sweep: () => -1, pushOut: () => false, contacts: () => 0 }, TRAIN0);
+        unsure.at(60000);
+        expect(unsure.nearSegment(sx - 0.1, pl.y + 1.5, sz, sx + 0.1, pl.y + 1.5, sz, 0.02)).toBe(true);
+    });
+});

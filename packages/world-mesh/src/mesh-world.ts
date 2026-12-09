@@ -18,6 +18,13 @@ const MAX_CANDIDATES = 32;
 const SEAM_TOL = 1e-6;
 /** contacts(): normals with a cosine above this are the same surface */
 const SAME_NORMAL = 0.9999;
+/**
+ * The leaf cache (leaves()): a query box no wider than this on every axis is answered from the leaves found for a box
+ * CACHE_PAD bigger all round, m. A craft asks hundreds of small questions a tick, all within a few tens of cm of each
+ * other: one walk of the tree serves them all while the craft stays inside that box. [numerical choice]
+ */
+const CACHE_MAX = 2;
+const CACHE_PAD = 0.5;
 
 export interface Vec3 {
     x: number;
@@ -39,6 +46,15 @@ export class MeshContactWorld implements ContactWorld {
     /** contacts() candidates: normal, distance, closest point, kind (8 each), and which are taken */
     private readonly cand = new Float64Array(MAX_CANDIDATES * 8);
     private readonly candUsed = new Uint8Array(MAX_CANDIDATES);
+    /**
+     * The leaf cache: the box last walked for (min x, y, z, max x, y, z; empty at first) and the leaves whose boxes reach
+     * into it, in tree order. The mesh never changes, so it stays right until a query falls outside the box.
+     */
+    private readonly cacheBox = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    private cacheLeaves = new Int32Array(256);
+    private nCache = 0;
+    /** leaves(): the leaves of the current query, in tree order */
+    private hitLeaves = new Int32Array(256);
 
     /**
      * positions: x, y, z per vertex. indices: three per triangle; omitted, every three vertices
@@ -96,16 +112,9 @@ export class MeshContactWorld implements ContactWorld {
             const lo0 = (ax < bx ? ax : bx) - R, lo1 = (ay < by ? ay : by) - R, lo2 = (az < bz ? az : bz) - R;
             const hi0 = (ax > bx ? ax : bx) + R, hi1 = (ay > by ? ay : by) + R, hi2 = (az > bz ? az : bz) + R;
             const order = this.bvh.order;
-            let sp = this.visitStart();
-            while (sp > 0) {
-                const node = this.stack[--sp];
-                if (!this.overlapsBox(node, lo0, lo1, lo2, hi0, hi1, hi2)) continue;
-                const l = this.bvh.left[node];
-                if (l >= 0) {
-                    this.stack[sp++] = l + 1;
-                    this.stack[sp++] = l;
-                    continue;
-                }
+            const nl = this.leaves(lo0, lo1, lo2, hi0, hi1, hi2);
+            for (let q = 0; q < nl; q++) {
+                const node = this.hitLeaves[q];
                 const f = this.bvh.first[node], e = f + this.bvh.count[node];
                 for (let j = f; j < e; j++) {
                     const k = order[j];
@@ -182,16 +191,9 @@ export class MeshContactWorld implements ContactWorld {
         const cd = this.cand;
         let nc = 0;
         const order = this.bvh.order;
-        let sp = this.visitStart();
-        while (sp > 0) {
-            const node = this.stack[--sp];
-            if (!this.overlapsBox(node, x - r, y - r, z - r, x + r, y + r, z + r)) continue;
-            const l = this.bvh.left[node];
-            if (l >= 0) {
-                this.stack[sp++] = l + 1;
-                this.stack[sp++] = l;
-                continue;
-            }
+        const nl = this.leaves(x - r, y - r, z - r, x + r, y + r, z + r);
+        for (let q = 0; q < nl; q++) {
+            const node = this.hitLeaves[q];
             const f = this.bvh.first[node], e = f + this.bvh.count[node];
             for (let j = f; j < e && nc < MAX_CANDIDATES; j++) {
                 const kind = closest(this.tris, order[j], x, y, z, cl);
@@ -231,6 +233,38 @@ export class MeshContactWorld implements ContactWorld {
             m++;
         }
         return m;
+    }
+
+    /**
+     * ContactWorld.nearSegment: is any triangle within r of the segment A-B (distance r included)? A sphere of radius r
+     * at A that touches a triangle, or one moved from A to B that would touch it on the way (the sweep's own exact
+     * test), says yes: together they cover every point of the segment. Capsule colliders ask it once per capsule
+     * before asking about the capsule's spheres.
+     */
+    nearSegment(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): boolean {
+        const cl = this.cl;
+        const hit = this.hit;
+        const tris = this.tris;
+        const dx = bx - ax, dy = by - ay, dz = bz - az;
+        const lo0 = (ax < bx ? ax : bx) - r, lo1 = (ay < by ? ay : by) - r, lo2 = (az < bz ? az : bz) - r;
+        const hi0 = (ax > bx ? ax : bx) + r, hi1 = (ay > by ? ay : by) + r, hi2 = (az > bz ? az : bz) + r;
+        const order = this.bvh.order;
+        const nl = this.leaves(lo0, lo1, lo2, hi0, hi1, hi2);
+        for (let q = 0; q < nl; q++) {
+            const node = this.hitLeaves[q];
+            const f = this.bvh.first[node], e = f + this.bvh.count[node];
+            for (let j = f; j < e; j++) {
+                const k = order[j];
+                // both ends further than r from the triangle's plane, on the same side: the whole segment is
+                const o = k * TRI_STRIDE, nx = tris[o + 9], ny = tris[o + 10], nz = tris[o + 11], pd = tris[o + 12];
+                const sa = nx * ax + ny * ay + nz * az - pd, sb = nx * bx + ny * by + nz * bz - pd;
+                if ((sa > r && sb > r) || (sa < -r && sb < -r)) continue;
+                closest(tris, k, ax, ay, az, cl);
+                if (cl.dist <= r) return true;
+                if (sweepTriangle(tris, k, ax, ay, az, dx, dy, dz, r, hit) >= 0) return true;
+            }
+        }
+        return false;
     }
 
     /** Same as pushOut; the name the bot's planner (sim-core/bot PlanCollision) uses. */
@@ -281,16 +315,7 @@ export class MeshContactWorld implements ContactWorld {
         let found = false;
         let bqx = 0, bqy = 0, bqz = 0, bnx = 0, bny = 0, bnz = 0;
         const order = this.bvh.order;
-        let sp = this.visitStart();
-        while (sp > 0) {
-            const node = this.stack[--sp];
-            if (!this.overlapsBox(node, x - bestD, y - bestD, z - bestD, x + bestD, y + bestD, z + bestD)) continue;
-            const l = this.bvh.left[node];
-            if (l >= 0) {
-                this.stack[sp++] = l + 1;
-                this.stack[sp++] = l;
-                continue;
-            }
+        const leaf = (node: number): void => {
             const f = this.bvh.first[node], e = f + this.bvh.count[node];
             for (let j = f; j < e; j++) {
                 closest(this.tris, order[j], x, y, z, cl);
@@ -300,12 +325,88 @@ export class MeshContactWorld implements ContactWorld {
                     bqx = cl.qx; bqy = cl.qy; bqz = cl.qz; bnx = cl.nx; bny = cl.ny; bnz = cl.nz;
                 }
             }
+        };
+        if (2 * r <= CACHE_MAX) {
+            // the leaves for the starting reach, each checked again against the reach as it shrinks: a walk would skip
+            // exactly these (a box above a leaf was checked against a reach at least as big, and holds the leaf's box)
+            const nl = this.leaves(x - r, y - r, z - r, x + r, y + r, z + r);
+            for (let q = 0; q < nl; q++) {
+                const node = this.hitLeaves[q];
+                if (this.overlapsBox(node, x - bestD, y - bestD, z - bestD, x + bestD, y + bestD, z + bestD)) leaf(node);
+            }
+        } else {
+            // a long reach (distance()): the walk itself, pruning by the reach as it shrinks
+            let sp = this.visitStart();
+            while (sp > 0) {
+                const node = this.stack[--sp];
+                if (!this.overlapsBox(node, x - bestD, y - bestD, z - bestD, x + bestD, y + bestD, z + bestD)) continue;
+                const l = this.bvh.left[node];
+                if (l >= 0) {
+                    this.stack[sp++] = l + 1;
+                    this.stack[sp++] = l;
+                    continue;
+                }
+                leaf(node);
+            }
         }
         if (found) {
             cl.dist = bestD;
             cl.qx = bqx; cl.qy = bqy; cl.qz = bqz; cl.nx = bnx; cl.ny = bny; cl.nz = bnz;
         }
         return found;
+    }
+
+    /**
+     * The leaves a walk of the tree for the box (x0..x1, y0..y1, z0..z1) visits, in the walk's order, into hitLeaves;
+     * returns how many. A walk visits a leaf when its box and every box above it reach into the query box, and a
+     * box holds every box below it, so that is every leaf whose own box reaches in, in tree order: the same leaves in
+     * the same order whether found by a walk or picked from the cached leaves of a box that holds the query box. So
+     * every answer is bit for bit what it would be without the cache (mesh-world.test.ts checks it).
+     */
+    private leaves(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+        const c = this.cacheBox;
+        if (!(x0 >= c[0] && y0 >= c[1] && z0 >= c[2] && x1 <= c[3] && y1 <= c[4] && z1 <= c[5])) {
+            // too big to cache (or not a number): walk for this box alone
+            if (!(x1 - x0 <= CACHE_MAX && y1 - y0 <= CACHE_MAX && z1 - z0 <= CACHE_MAX)) return this.walk(x0, y0, z0, x1, y1, z1, false);
+            c[0] = x0 - CACHE_PAD; c[1] = y0 - CACHE_PAD; c[2] = z0 - CACHE_PAD;
+            c[3] = x1 + CACHE_PAD; c[4] = y1 + CACHE_PAD; c[5] = z1 + CACHE_PAD;
+            this.nCache = this.walk(c[0], c[1], c[2], c[3], c[4], c[5], true);
+        }
+        const from = this.cacheLeaves;
+        let n = 0;
+        for (let i = 0; i < this.nCache; i++) {
+            const node = from[i];
+            if (this.overlapsBox(node, x0, y0, z0, x1, y1, z1)) this.hitLeaves[n++] = node;
+        }
+        return n;
+    }
+
+    /** The walk of the tree for a box: the leaves it reaches, in tree order, into cacheLeaves (toCache) or hitLeaves. */
+    private walk(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, toCache: boolean): number {
+        let into = toCache ? this.cacheLeaves : this.hitLeaves;
+        let n = 0;
+        let sp = this.visitStart();
+        while (sp > 0) {
+            const node = this.stack[--sp];
+            if (!this.overlapsBox(node, x0, y0, z0, x1, y1, z1)) continue;
+            const l = this.bvh.left[node];
+            if (l >= 0) {
+                this.stack[sp++] = l + 1;
+                this.stack[sp++] = l;
+                continue;
+            }
+            if (n === into.length) {
+                const grown = new Int32Array(into.length * 2);
+                grown.set(into);
+                into = grown;
+                if (toCache) this.cacheLeaves = grown;
+                else this.hitLeaves = grown;
+            }
+            into[n++] = node;
+        }
+        // hitLeaves must hold any subset of the cache
+        if (toCache && this.hitLeaves.length < into.length) this.hitLeaves = new Int32Array(into.length);
+        return n;
     }
 
     private visitStart(): number {

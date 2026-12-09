@@ -129,6 +129,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
 - Nothing from the owner's list of 2026-10-24 left: all six built. Ask the owner what's next.
   Owner's quad measured from its blackbox log and built as a preset (2026-11-08): Settings > World and physics > Quad > Red one; squashed X, measured lag, thrust, inertia, yaw, sag, the owner's rates and PIDs. [physics §2v]
   Red one's drag from tracked flights (2026-12-07): body and rotor drag x 0.44 (median of 7 fitted shots); faster, longer coasting. [physics §2w]
+  Red one's collider and camera from its CAD model (Krhomv's PR #4, merged 2026-12-09): 12 capsules + crossed prop capsules (192 spheres, gated) instead of the Nazgul's duct spheres; FPV camera at the O4 Pro lens with a matching near plane. Its cost fixed before merging (2.1 ms a tick at rest -> 0.02 ms asleep, 0.1 ms scraping): mesh leaf cache, nearSegment through the traffic worlds, resting (capsule colliders only). [physics §2x]
 
 ## Waiting for the owner
 
@@ -136,7 +137,7 @@ The current state only. Rewrite it in place: don't add to it. Detail from finish
    anything drawn wrong (the seams between the lens's faces left and right of centre, clouds, glass, shadows)? `?facepasses` is the
    old way, to compare. Traffic: turn fast in the city: does a car, a person or a shadow pop in at the picture's edge? `?alltraffic`
    draws it all. Then Settings > Graphics > Performance log > Download and attach the CSV. [browsers-input-performance §2y, §2z]
-0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? Drag is now 0.44x (coasts further, ~40 m/s top). [physics §2v, §2w]
+0. **Red one:** Settings > World and physics > Quad > Red one, fly it on Pages: flips, rolls, punch-outs, hover throttle (the model hovers at ~35 % motor, your quad at 30 %). Feels like your quad? Drag is now 0.44x (coasts further, ~40 m/s top). Now on a collider of its own frame with the camera at its lens: sits 29 mm lower, props catch rails, view at the nose. Gaps, wall taps, prop strikes and landings right? Sitting still it now rests (the body sleeps until the throttle, sticks or wind change it): anything that should slide or tip and does not? Frame rate while scraping along walls and the ground OK? [physics §2v, §2w, §2x; physics-review F9]
 1. **Report screen:** Esc > Settings > Help and about > Report or suggest, write a test report, Open on GitHub, look at the
    filled-in issue. Format right? Anything missing for replicating bugs? [feedback §0w]
 2. **Wall hits (sim-core/0.7.0):** fly into walls at speed, lean a prop on a wall, blip the bando ceiling. Bounce right?

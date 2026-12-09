@@ -200,3 +200,96 @@ estimates; whether they are high for it too is open). Saved flights embed their 
 **Evidence:** `test/redone-preset.test.ts` (drag 0.44 x the old values; the 1 s coast, old and new); the H.1 preset test
 now holds a measured `rotor_drag_per_s` to its own min / max instead of the 0.3-1.5 range for estimates; 656 tests
 pass, typecheck clean. Contributed from an Unreal port of sim-core that has flown this drag since 2026-11-18.
+
+## 2x. The red one's collider and camera from its CAD model (2026-12-08): built, waiting for the owner to fly
+
+Until now the red one flew on the Nazgul's collider: four 45 mm duct spheres and a 45 mm body sphere, sized for a ducted
+cinewhoop. On an open-prop 5 inch that held the frame 29 mm above the ground (the body sphere reaches 45 mm below the
+centre, the real frame 16 mm), made it bump in gaps the real quad passes, and missed rails its props would strike. Its
+camera sat at the body's centre, 70 mm behind the real lens. Detail: `docs/evidence/2026-12-08-red-one-collider-camera/`.
+
+**Collider** (preset `collider_capsules_mm`, source `measured:cad`): 12 capsules fitted to a CAD model of the quad: the
+two sides of the stack, the camera mount, the rear pod, two antennas, the two crossed arm plates and four motor guards.
+They cover 89 % of the frame's surface, and nothing left out is deeper than 8 mm (screw heads, corners). The CAD motor
+spacing is within 2 mm of the preset's. **Props** (`collider_prop_discs_mm`, estimate): each prop disc as two crossed
+capsules of radius 10 mm in the prop's plane, 22 mm above its motor seat, reaching the prop tips. Their contacts are prop
+strikes on that motor, as the duct spheres' were. When `collider_capsules_mm` is present the duct and body fields are
+not read.
+
+**Engine** (presets without these fields compile and fly bit for bit as before):
+- ContactWorld knows only spheres, so each capsule compiles into a chain of spheres spaced so the surface between two
+  neighbours dips at most 1.5 mm (`CAPSULE_DIP`): 192 spheres in 20 chains for the red one.
+- `SimParams.sphereGroups`: each chain's spheres and the ball holding them. Contacts, the fast-impact sweep and
+  `pushClear` test the bounding ball (`boundRadius`, 171 mm) first, then each chain's ball, then the spheres of the chains
+  that meet something. Exact: the same flight with and without the gates gives bit-identical states (test).
+- `SimParams.sphereMotor`: each sphere's motor, or -1. Prop strikes read it instead of assuming spheres 0-3 are the ducts.
+- `ContactWorld.nearSegment(a, b, r)` (optional): is anything within r of the segment a-b? After a chain's ball meets
+  something, contacts, the sweep and `pushClear` ask it once for the capsule between the chain's end spheres, and skip
+  the chain's spheres on a no. The radius asked: the end sphere's radius plus the contact margin (contacts); its radius
+  (`pushClear`); and for the sweep, its swept radius plus the larger end-sphere pad and travel this tick (a chain's
+  sphere centres are evenly spaced on a segment at both ends of the tick, so no sphere moves or is padded more than an
+  end sphere); plus 1 um of rounding spare (`SEG_SPARE`). Exact: the same flight with the capsule gate, with ball gates
+  only and with no gates gives bit-identical states (test). A world may answer yes when nothing is near, never no when
+  something is; worlds that report moving surfaces beyond r leave the method out, and wrappers whose inner world has
+  none answer yes. MeshContactWorld drops a triangle when both ends lie beyond r on the same side of its plane, then
+  runs the sphere and sweep tests from the first end. PlatformContact adds its disc; CourseWorld forwards it.
+- Cost (Node, one 1 ms tick, a 12-triangle test room): in the air 2.6 us (the Nazgul 7.4); resting on the floor
+  ~150 us (the Nazgul 14), ~430 us with ball gates only. At rest every chain's ball reaches the floor; about 80 spheres
+  of the bottom capsules are within the 5 mm contact margin of the floor (18 touch it), and only the chains near it are
+  queried. On a 6 m floor of 80 000 triangles the capsule gate gains nothing measurable (~430 us both ways). Numbers in
+  docs/evidence/2026-12-08-red-one-collider-camera.
+
+**Camera** (`camera_pos_mm`, `measured:cad`; `SimParams.cameraLens`): the O4 Pro's lens, at (0, 13, -70.4) mm.
+`compileParams` refuses a lens that is not at least 2 mm (`LENS_SPARE`) inside the collider. `cameraLens.clear` is the
+nearest a surface can come to the lens: 4.9 mm here. The fly app puts the FPV camera there (`CraftView.setMount`), with
+the near plane at `clear / hypot(1, tan(h/2), tan(v/2))`, so even its corners cut nothing a surface can reach. The fisheye
+faces do the same. Presets without it keep the body's centre and `CAMERA_NEAR`. The chase camera and see-through are
+unchanged, and uptilt stays the pilot's setting (the CAD mount is 25 deg).
+
+**Effect:** the quad lands and rests 29 mm lower. The front and back props catch rails up to 135 mm out (the duct
+spheres reached 111 mm), and the frame fits gaps the five big spheres did not. The view is at the nose: nearer walls
+and the ground, and it swings 70 mm around the centre in flips. Saved flights embed their preset, so old red one
+flights still fly as they were flown. Replays take the camera position from the quad being flown now.
+
+**Evidence:** `test/redone-preset.test.ts` (chains cover every capsule to within `CAPSULE_DIP`, gates hold their spheres,
+the lens is inside, bad capsules and lenses refused, other presets unchanged, the old duct collider without the new
+fields) and `packages/world-mesh/test/capsule-collider.test.ts` (rests at 16 mm, where the duct spheres rested at 45 mm;
+props on two rails 13 cm out, which the duct spheres miss; gated and ungated bit-identical through a tumbling drop and
+an armed punch into a wall). 497 tests pass, typecheck clean. Contributed from an Unreal port of sim-core that flies this
+collider and camera.
+
+**Merged by the owner with the cost fixed here (2026-12-09; owner: "Lets just fix it ourselves", then "finish the current
+fix and add a resting shortcut").** Measured on the real map through the game's own world (the mesh wrapped in the
+traffic, train, airport and crane worlds), the PR's red one cost 2.1 ms of CPU per 1 ms tick sitting armed on the park
+grass (the Nazgul: 0.05 ms): it could not run in real time on the ground. Its capsule gate never ran in the game, since
+the traffic wrappers had no `nearSegment`. Fixed, the first three exactly (every flight bit for bit as before, every preset):
+- `MeshContactWorld` keeps a leaf cache: the tree's leaves round the last craft-sized query (box grown by 0.5 m), in tree
+  order; a query inside picks its leaves from them instead of walking the tree. The same leaves in the same order as a
+  walk (a box holds every box below it), so the same answers (test: a warm and a cold cache agree on 2400 queries).
+- `TrafficWorld`, `TrainWorld` and `AirWorld` (planes and the crane) answer `nearSegment`: the inner world's answer, then
+  yes for any parked box or mover whose bounds reach the segment's box grown by r and a tick's travel. Train and air
+  worlds cache the movers near the craft per tick, as the traffic world already did.
+- Where the world answers `nearSegment`, the sim asks it instead of the chain's ball (the capsule is the tighter test).
+- **Resting** (`SimParams.rest`, on for capsule colliders only; sim-core `REST` state slots after the others, so other
+  presets keep their state, hashes and flights): 250 ticks in a row with something under it, slower than 1 cm/s and
+  0.1 rad/s, no prop touching, not tumbling in a crash and no moving surface within 0.5 m of its bounding ball, and the
+  body falls asleep: velocities to zero, and the force (world) and torque (body) on it noted. Asleep, the controller,
+  motors and battery run every tick, the body stays where it is and no contact query is asked. It wakes when the force
+  changes by 2 % of its weight or the torque by 0.002 N m (throttle, sticks, arming, wind), or a moving surface comes
+  within 0.5 m; that tick runs in full from the contacts it had. All of it is in the hashed state: replays, rewinds and
+  saved snapshots carry on bit for bit (test).
+
+Cost now (Node, CPU per 1 ms tick on this PC, the game's world with all traffic):
+
+| | Nazgul | red one, 5 spheres | red one, capsules (PR) | red one, capsules now |
+|---|---|---|---|---|
+| hover in open air | 26 us | 23 us | 23 us | 21 us |
+| armed, idle on the park grass | 53 us | 51 us | 2148 us | 22 us (asleep) |
+| armed, idle on the bando floor | 33 us | 33 us | 1227 us | 18 us (asleep) |
+| skidding on the bando floor | 43 us | 31 us | 829 us | 97 us |
+| skidding on the park grass | 43 us | 44 us | 1132 us | 131 us |
+
+Still about 3x the Nazgul while scraping along a surface (12 % of a core): every touching sphere is still asked about
+one by one. A real capsule query in `ContactWorld` would close that; not built (the owner will discuss further changes).
+Evidence: `docs/evidence/2026-12-09-red-one-rest/` (the numbers, headless Chrome: self-test matches, the red one draws
+through the one-pass lens at its lens with no errors).

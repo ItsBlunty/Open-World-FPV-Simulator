@@ -417,6 +417,17 @@ describe('the traffic world', () => {
     const car = loops.movers.findIndex((m) => m.shape?.kind === 'car');
     const tick = 5000;
 
+    it('answers a capsule over a car\'s roof yes (nearSegment), whatever the mesh says', () => {
+        world.at(tick);
+        const pl = world.placeOf(car);
+        expect(world.nearSegment(pl.x - 0.1, CAR.cabY1 + 0.04, pl.z, pl.x + 0.1, CAR.cabY1 + 0.04, pl.z, 0.05)).toBe(true);
+        const none = new TrafficWorld({ sweep: () => -1, pushOut: () => false, contacts: () => 0, nearSegment: () => false }, loops);
+        none.at(tick);
+        expect(none.nearSegment(pl.x - 0.1, CAR.cabY1 + 0.04, pl.z, pl.x + 0.1, CAR.cabY1 + 0.04, pl.z, 0.05)).toBe(true);
+        // 300 m up, nothing of the traffic reaches
+        expect(none.nearSegment(pl.x - 0.1, 300, pl.z, pl.x + 0.1, 300, pl.z, 0.05)).toBe(false);
+    });
+
     it('reports a car\'s roof under a point above it, moving with the car', () => {
         world.at(tick);
         const pl = world.placeOf(car);
